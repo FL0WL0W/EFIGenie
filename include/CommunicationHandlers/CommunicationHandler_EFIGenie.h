@@ -5,7 +5,7 @@
 #include "CommunicationHandler_Prefix.h"
 #include "ITimerService.h"
 #include <map>
-#include <list>
+#include <vector>
 #include "CircularBuffer.h"
 
 #ifndef COMMUNICATIONHANDLER_EFIGENIE_H
@@ -21,17 +21,39 @@ namespace EFIGenie
 	{
 	protected:
 		EmbeddedIOOperations::CommunicationHandler_GetVariable _getVariableHandler;
-		std::map<EmbeddedIOServices::ICommunicationService *, std::map<EmbeddedIOServices::tick_t, std::list<uint32_t>>> _subscriptions;
-		std::map<EmbeddedIOServices::ICommunicationService *, std::map<EmbeddedIOServices::tick_t, EmbeddedIOServices::tick_t>> _subscriptionsLastSentTick;
-
-		struct Subscription
+		struct SubscribedVariable
 		{
-			EmbeddedIOServices::ICommunicationService *SendService;
-			uint32_t VariableId;
-			EmbeddedIOServices::tick_t IntervalTick;
+			uint32_t Id;
+			std::vector<uint8_t> LastValue;
 		};
 
-		EmbeddedIOServices::CircularBuffer<Subscription, 8> _subscriptionCommands;
+		enum class SubscriptionInterval : uint8_t
+		{
+			Hz0_5, Hz1, Hz2, Hz10, Hz20, Hz25, Hz30, Hz40,
+			Hz50, Hz60, Hz75, Hz100, Hz150, Hz200, Hz250, Max
+		};
+
+		struct SubscriptionGroup
+		{
+			std::vector<SubscribedVariable> Variables;
+			EmbeddedIOServices::tick_t IntervalTick = 0;
+			EmbeddedIOServices::tick_t LastSentTick = 0;
+			bool HasSent = false;
+		};
+
+		std::map<EmbeddedIOServices::ICommunicationService *, std::map<SubscriptionInterval, SubscriptionGroup>> _subscriptions;
+
+		struct SubscriptionCommand
+		{
+			EmbeddedIOServices::ICommunicationService *SendService;
+			SubscriptionInterval Interval;
+			uint8_t Count;
+			uint32_t *VariableIds;
+		};
+
+		EmbeddedIOServices::CircularBuffer<SubscriptionCommand, 8> _subscriptionCommands;
+		SubscriptionCommand _pendingSubscriptionCommand{};
+		uint8_t _pendingSubscriptionState = 0;
 		EmbeddedIOServices::ITimerService *_timerService;
 	public:
 		CommunicationHandler_EFIGenie(OperationArchitecture::GeneratorMap<OperationArchitecture::Variable> *variableMap, 
@@ -41,6 +63,8 @@ namespace EFIGenie
 			communicationhandler_start_t startCallback,
 			const void *config);
 		~CommunicationHandler_EFIGenie();
+		CommunicationHandler_EFIGenie(const CommunicationHandler_EFIGenie &) = delete;
+		CommunicationHandler_EFIGenie &operator=(const CommunicationHandler_EFIGenie &) = delete;
 
 		void SendSubscriptions();
 	};

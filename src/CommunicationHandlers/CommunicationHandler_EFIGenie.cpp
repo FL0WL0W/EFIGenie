@@ -2,7 +2,8 @@
 #include "CommunicationServiceShim.h"
 #include "ITimerService.h"
 #include <vector>
-#include <algorithm>
+#include <cstdlib>
+#include <memory>
 
 using namespace EmbeddedIOServices;
 using namespace EmbeddedIOOperations;
@@ -25,37 +26,64 @@ namespace EFIGenie
 
 		//Subscribe to Variables
     	RegisterReceiveCallBack([this](ICommunicationService *sendService, const void *data, size_t length){ 
-			const size_t minDataSize = sizeof(float) + sizeof(uint32_t);
-			if(length < minDataSize)
+			const size_t headerSize = 2;
+			if(length < headerSize)
 				return static_cast<size_t>(0);
 
-			float interval;
-			std::memcpy(&interval, data, sizeof(float));
-			const tick_t intervalTick = _timerService->GetTicksPerSecond() * interval;
-			const uint32_t variableId = *reinterpret_cast<const uint32_t *>(reinterpret_cast<const uint8_t *>(data) + sizeof(float));
+			const auto *bytes = static_cast<const uint8_t *>(data);
+			const uint8_t count = bytes[0];
+			const size_t requestSize = headerSize + count * sizeof(uint32_t);
+			if(length < requestSize)
+				return static_cast<size_t>(0);
 
 			const char nack[1] = {21};
-			Subscription subscription{sendService, variableId, intervalTick};
-			if(!_subscriptionCommands.Push(subscription, 1))
+			if(bytes[1] > static_cast<uint8_t>(SubscriptionInterval::Max))
+			{
 				sendService->Send(nack, sizeof(nack));
+				return requestSize;
+			}
 
-			return minDataSize;
+			SubscriptionCommand subscription{sendService, static_cast<SubscriptionInterval>(bytes[1]), count, nullptr};
+			if(count != 0)
+			{
+				const size_t idsSize = count * sizeof(uint32_t);
+				subscription.VariableIds = static_cast<uint32_t *>(std::malloc(idsSize));
+				if(subscription.VariableIds == nullptr)
+				{
+					sendService->Send(nack, sizeof(nack));
+					return requestSize;
+				}
+				std::memcpy(subscription.VariableIds, bytes + headerSize, idsSize);
+			}
+
+			// The queue owns the allocation after a successful push.
+			if(!_subscriptionCommands.Push(subscription, 1))
+			{
+				std::free(subscription.VariableIds);
+				sendService->Send(nack, sizeof(nack));
+			}
+
+			return requestSize;
 		}, "d", 1, false);
 
-		//Unsubscribe to Variables
-    	RegisterReceiveCallBack([this](ICommunicationService *sendService, const void *data, size_t length){ 
-			const size_t minDataSize = sizeof(uint32_t);
-			if(length < minDataSize)
+		//Unsubscribe from an interval
+		RegisterReceiveCallBack([this](ICommunicationService *sendService, const void *data, size_t length){
+			if(length < 1)
 				return static_cast<size_t>(0);
 
-			const uint32_t variableId = *reinterpret_cast<const uint32_t *>(data);
-
+			const uint8_t interval = *static_cast<const uint8_t *>(data);
 			const char nack[1] = {21};
-			Subscription subscription{sendService, variableId, 0};
+			if(interval > static_cast<uint8_t>(SubscriptionInterval::Max))
+			{
+				sendService->Send(nack, sizeof(nack));
+				return static_cast<size_t>(1);
+			}
+
+			SubscriptionCommand subscription{sendService, static_cast<SubscriptionInterval>(interval), 0, nullptr};
 			if(!_subscriptionCommands.Push(subscription, 2))
 				sendService->Send(nack, sizeof(nack));
-			
-			return minDataSize;
+
+			return static_cast<size_t>(1);
 		}, "e", 1, false);
 
 		//Read
@@ -173,139 +201,127 @@ namespace EFIGenie
 	}
 
 	CommunicationHandler_EFIGenie::~CommunicationHandler_EFIGenie() {
+		if(_pendingSubscriptionState != 0)
+			std::free(_pendingSubscriptionCommand.VariableIds);
+		SubscriptionCommand subscription;
+		while(_subscriptionCommands.Pop(subscription) != 0)
+			std::free(subscription.VariableIds);
 	}
 
 	void CommunicationHandler_EFIGenie::SendSubscriptions() {
 
-		uint8_t state;
-		Subscription subscription;
-		while((state = _subscriptionCommands.Pop(subscription)) != 0)
+		// Defer acknowledgment until any previous ISO-TP response has completed.
+		while(true)
 		{
+			if(_pendingSubscriptionState == 0)
+				_pendingSubscriptionState = _subscriptionCommands.Pop(_pendingSubscriptionCommand);
+			if(_pendingSubscriptionState == 0 || !_pendingSubscriptionCommand.SendService->Ready())
+				break;
+
+			const uint8_t state = _pendingSubscriptionState;
+			SubscriptionCommand subscription = _pendingSubscriptionCommand;
+			_pendingSubscriptionState = 0;
+			std::unique_ptr<uint32_t, decltype(&std::free)> variableIds(subscription.VariableIds, &std::free);
 			if(state == 1)
 			{
-				//find if subscription already exists for this sendService and variableId
-				auto itService = _subscriptions.find(subscription.SendService);
-				if(itService == _subscriptions.end())
-				{
-					_subscriptions[subscription.SendService] = std::map<tick_t, std::list<uint32_t>>();
-					itService = _subscriptions.find(subscription.SendService);
-				}
-				bool subscriptionExists = false;
-				for(auto itTick = itService->second.begin(); itTick != itService->second.end(); ++itTick)
-				{
-					if(std::find(itTick->second.begin(), itTick->second.end(), subscription.VariableId) != itTick->second.end())
-					{
-						//subscription already exists. check if the intervalTick matches
-						if(itTick->first == subscription.IntervalTick)
-						{
-							subscriptionExists = true;
-						}
-						else
-						{
-							//remove the variableId from the old intervalTick
-							itTick->second.remove(subscription.VariableId);
-						}
-						break;
-					}
-				}
-				if(!subscriptionExists)
-				{
-					auto &variables = itService->second[subscription.IntervalTick];
-					// An inactive group may retain a timestamp from before a timer
-					// wrap. Start fresh without delaying other active subscribers.
-					if(variables.empty())
-						_subscriptionsLastSentTick[subscription.SendService].erase(subscription.IntervalTick);
-					variables.push_back(subscription.VariableId);
-				}
+				auto &groups = _subscriptions[subscription.SendService];
+				auto &group = groups[subscription.Interval];
+				group = SubscriptionGroup{};
+				// The only fractional frequency is 0.5 Hz.
+				static constexpr uint16_t frequencies[] = {0, 1, 2, 10, 20, 25, 30, 40, 50, 60, 75, 100, 150, 200, 250, 0};
+				const auto interval = static_cast<uint8_t>(subscription.Interval);
+				if(subscription.Interval == SubscriptionInterval::Hz0_5)
+					group.IntervalTick = _timerService->GetTicksPerSecond() * 2;
+				else if(subscription.Interval != SubscriptionInterval::Max)
+					group.IntervalTick = _timerService->GetTicksPerSecond() / frequencies[interval];
+				group.Variables.reserve(subscription.Count);
+				for(size_t i = 0; i < subscription.Count; ++i)
+					group.Variables.push_back({subscription.VariableIds[i], {}});
+				if(group.Variables.empty())
+					groups.erase(subscription.Interval);
 				const char ack[2] = {'d', 6};
 				subscription.SendService->Send(ack, sizeof(ack));
 			}
 			else if(state == 2)
 			{
-				//remove subscription for this sendService and variableId
-				auto itService = _subscriptions.find(subscription.SendService);
-				if(itService != _subscriptions.end())
-				{
-					for(auto itTick = itService->second.begin(); itTick != itService->second.end(); ++itTick)
-					{
-						if(subscription.VariableId == 0xFFFFFFFF)
-						{
-							itTick->second.clear();
-						}
-						else
-						{
-							itTick->second.remove(subscription.VariableId);
-						}
-					}
-				}
+				auto &groups = _subscriptions[subscription.SendService];
+				groups.erase(subscription.Interval);
 				const char ack[2] = {'e', 6};
 				subscription.SendService->Send(ack, sizeof(ack));
 			}
 		}
 
-		const tick_t currentTick = _timerService->GetTick();
-		//iterate through all subscriptions and send the data if needed
 		for(auto &serviceSubscriptionsPair : _subscriptions)
 		{
-			ICommunicationService *sendService = serviceSubscriptionsPair.first;
+			auto *sendService = serviceSubscriptionsPair.first;
+			if(!sendService->Ready() || (_pendingSubscriptionState != 0 && _pendingSubscriptionCommand.SendService == sendService))
+				continue;
+
+			const tick_t currentTick = _timerService->GetTick();
+			auto &groups = serviceSubscriptionsPair.second;
+			auto due = groups.end();
+			for(auto it = groups.begin(); it != groups.end(); ++it)
+			{
+				const auto &group = it->second;
+				if(group.HasSent && ITimerService::TickLessThanTick(currentTick, group.LastSentTick + group.IntervalTick))
+					continue;
+
+				// Serve the oldest due group first so Max cannot starve other rates.
+				if(due == groups.end() || !group.HasSent ||
+					(due->second.HasSent && currentTick - group.LastSentTick > currentTick - due->second.LastSentTick))
+					due = it;
+			}
+			if(due == groups.end())
+				continue;
+
+			auto &group = due->second;
+			const size_t maskOffset = 2 + sizeof(currentTick);
+			// The interval occupies bits 0-3. Variable zero occupies bit 4.
+			const size_t typeBitOffset = 4 + group.Variables.size();
+			const size_t reservedHeaderSize = maskOffset + (typeBitOffset + group.Variables.size() + 7) / 8;
+			std::vector<uint8_t> buffer(reservedHeaderSize, 0);
+			buffer[0] = 'd';
+			buffer[1] = 2;
+			std::memcpy(buffer.data() + 2, &currentTick, sizeof(currentTick));
+			buffer[maskOffset] = static_cast<uint8_t>(due->first);
+
+			std::vector<std::pair<SubscribedVariable *, std::vector<uint8_t>>> changed;
+			std::vector<uint8_t> value;
+			CommunicationServiceShim shim([&](const void *data, size_t length)
+			{
+				const auto *bytes = static_cast<const uint8_t *>(data);
+				value.assign(bytes, bytes + length);
+			});
+
+			size_t bitIndex = 4;
+			for(auto &variable : group.Variables)
+			{
+				value.clear();
+				_getVariableHandler.Receive(&shim, &variable.Id, sizeof(variable.Id));
+				if(value != variable.LastValue)
+				{
+					buffer[maskOffset + bitIndex / 8] |= (1U << (bitIndex % 8));
+					// Type bits follow only the values present in this frame.
+					const size_t typeBit = typeBitOffset + changed.size();
+					const bool typeChanged = variable.LastValue.empty() || value[0] != variable.LastValue[0];
+					if(typeChanged)
+						buffer[maskOffset + typeBit / 8] |= (1U << (typeBit % 8));
+					buffer.insert(buffer.end(), value.begin() + (typeChanged ? 0 : 1), value.end());
+					changed.emplace_back(&variable, value);
+				}
+				++bitIndex;
+			}
+
 			if(!sendService->Ready())
 				continue;
 
-			std::list<uint32_t> variableIdsToSend;
-
-			auto &tickMap = serviceSubscriptionsPair.second;
-			std::list<tick_t> intervalsSent;
-			for(auto &tickPair : tickMap)
-			{
-				tick_t intervalTick = tickPair.first;
-
-				auto itServiceLastSentTick = _subscriptionsLastSentTick.find(sendService);
-				if(itServiceLastSentTick == _subscriptionsLastSentTick.end())
-				{
-					_subscriptionsLastSentTick[sendService] = std::map<tick_t, tick_t>();
-					itServiceLastSentTick = _subscriptionsLastSentTick.find(sendService);
-				}
-				auto itIntervalLastSentTick = itServiceLastSentTick->second.find(intervalTick);
-				if(itIntervalLastSentTick != itServiceLastSentTick->second.end() && ITimerService::TickLessThanTick(currentTick, itServiceLastSentTick->second[intervalTick] + intervalTick))
-					continue;
-
-				intervalsSent.push_back(intervalTick);
-				
-				std::list<uint32_t> &variableIds = tickPair.second;
-				//send the data for each variableId if needed
-				for(uint32_t variableId : variableIds)
-				{
-					variableIdsToSend.push_back(variableId);
-				}
-			}
-
-			if(variableIdsToSend.empty())
-				continue;
-
-			std::vector<uint8_t> buffer;
-			const char stx[2] = {'d', 2};
-			buffer.insert(buffer.end(), reinterpret_cast<const uint8_t *>(stx), reinterpret_cast<const uint8_t *>(stx) + sizeof(stx));
-			buffer.insert(buffer.end(), reinterpret_cast<const uint8_t *>(&currentTick), reinterpret_cast<const uint8_t *>(&currentTick) + sizeof(currentTick));
-			CommunicationServiceShim shim([&](const void *data, size_t length)
-			{
-				buffer.insert(buffer.end(), static_cast<const uint8_t *>(data), static_cast<const uint8_t *>(data) + length);
-			});
-
-			for(uint32_t variableId : variableIdsToSend)
-			{
-				buffer.insert(buffer.end(), reinterpret_cast<uint8_t *>(&variableId), reinterpret_cast<uint8_t *>(&variableId) + sizeof(variableId));
-				_getVariableHandler.Receive(&shim, &variableId, sizeof(variableId));
-			}
-			const char etx[2] = {'d', 3};
-			buffer.insert(buffer.end(), reinterpret_cast<const uint8_t *>(etx), reinterpret_cast<const uint8_t *>(etx) + sizeof(etx));
-			if(sendService->Ready()) 
-			{
-				sendService->Send(buffer.data(), buffer.size());
-				for(tick_t intervalTick : intervalsSent)
-				{
-					_subscriptionsLastSentTick[sendService][intervalTick] = currentTick;
-				}
-			}
+			const size_t headerSize = maskOffset + (typeBitOffset + changed.size() + 7) / 8;
+			buffer.erase(buffer.begin() + headerSize, buffer.begin() + reservedHeaderSize);
+			sendService->Send(buffer.data(), buffer.size());
+			for(auto &entry : changed)
+				entry.first->LastValue.swap(entry.second);
+			group.LastSentTick = currentTick;
+			group.HasSent = true;
 		}
 	}
 }
