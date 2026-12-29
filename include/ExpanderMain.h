@@ -38,6 +38,11 @@ namespace EFIGenie
 			}
 			OperationArchitecture::Config::OffsetConfig(config, sizeOut, sizeof(uint32_t));
 
+			const uint32_t numberOfVariables = OperationArchitecture::Config::CastAndOffset<uint32_t>(config, sizeOut);
+			variableMap->Initialize(numberOfVariables);
+			if (numberOfVariables && !variableMap->Get(numberOfVariables))
+				return;
+
 			operationFactory->Register(_factoryEntries.data(), _factoryEntries.size());
 
 			size_t size = 0;
@@ -64,6 +69,7 @@ namespace EFIGenie
 			delete _mainLoopExecute;
 			_mainLoopExecute = nullptr;
 			operationFactory->Clear();
+			variableMap->Clear();
 		}
 		void Loop()
 		{
