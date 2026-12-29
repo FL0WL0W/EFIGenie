@@ -12,7 +12,7 @@ using namespace OperationArchitecture;
 #ifdef COMMUNICATIONHANDLER_EFIGENIE_H
 namespace EFIGenie
 {	
-	CommunicationHandler_EFIGenie::CommunicationHandler_EFIGenie(GeneratorMap<Variable> *variableMap, 
+	CommunicationHandler_EFIGenie::CommunicationHandler_EFIGenie(VariableMap *variableMap, 
 		ITimerService *timerService,
 		communicationhandler_efigenie_write_t writeCallback, 
 		communicationhandler_quit_t quitCallback, 

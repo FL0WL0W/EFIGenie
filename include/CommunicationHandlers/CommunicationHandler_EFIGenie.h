@@ -1,5 +1,5 @@
 #include "Variable.h"
-#include "GeneratorMap.h"
+#include "VariableMap.h"
 #include "ICommunicationService.h"
 #include "CommunicationHandlers/CommunicationHandler_GetVariable.h"
 #include "CommunicationHandler_Prefix.h"
@@ -56,7 +56,7 @@ namespace EFIGenie
 		uint8_t _pendingSubscriptionState = 0;
 		EmbeddedIOServices::ITimerService *_timerService;
 	public:
-		CommunicationHandler_EFIGenie(OperationArchitecture::GeneratorMap<OperationArchitecture::Variable> *variableMap, 
+		CommunicationHandler_EFIGenie(OperationArchitecture::VariableMap *variableMap, 
 			EmbeddedIOServices::ITimerService *timerService,
 			communicationhandler_efigenie_write_t writeCallback, 
 			communicationhandler_quit_t quitCallback, 

@@ -1,5 +1,5 @@
 #include "Operations/OperationFactory.h"
-#include "GeneratorMap.h"
+#include "VariableMap.h"
 #include "ServiceRegistry.h"
 #include "Operations/OperationFactoryRegister.h"
 #include "Operations/EmbeddedIOOperationFactoryRegister.h"
@@ -12,7 +12,7 @@
 #define EXPANDERMAIN_H
 namespace EFIGenie
 {
-	template<OperationArchitecture::OperationFactory *operationFactory, OperationArchitecture::GeneratorMap<OperationArchitecture::Variable> *variableMap, EmbeddedIOOperations::ServiceRegistry *serviceRegistry>
+	template<OperationArchitecture::OperationFactory *operationFactory, OperationArchitecture::VariableMap *variableMap, EmbeddedIOOperations::ServiceRegistry *serviceRegistry>
 	class ExpanderMain
 	{
 		protected:

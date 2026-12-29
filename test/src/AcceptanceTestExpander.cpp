@@ -59,7 +59,7 @@ namespace UnitTests
 			_config = malloc(size);
 			if (file.read(reinterpret_cast<char *>(_config), size))
 			{
-				_expanderMain = new ExpanderMain(_config, _sizeOut, &_serviceRegistry, new GeneratorMap<Variable>());
+				_expanderMain = new ExpanderMain(_config, _sizeOut, &_serviceRegistry, new VariableMap());
 			}
 		}
 	};
