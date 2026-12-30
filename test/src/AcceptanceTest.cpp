@@ -9,10 +9,15 @@ namespace
     TEST(EngineAcceptanceTest, StartsLoopsAndRejectsCorruptTune)
     {
         EFIGenie::EngineMain<&variables, EmbeddedIOOperations::EmbeddedIOOperationServices<&interpreter>> runtime;
-        uint32_t words[] = {0, 1, 10001,8, 10001,8, 10005,16, 0,0, 10001,8, 0};
+        using OperationArchitecture::Instruction;
+        uint32_t words[] = {
+            0, 1, EFIGenie::ConfigHeader::IndexedFormat, 2, 10001, 10005,
+            Instruction{0, 4}.Word, Instruction{0, 4}.Word, Instruction{1, 12}.Word, 0, 0,
+            Instruction{0, 4}.Word, 0
+        };
         words[0] = sizeof(words) - 8;
-        *reinterpret_cast<uint8_t *>(&words[8]) = OperationArchitecture::BOOLEAN;
-        *reinterpret_cast<uint8_t *>(&words[9]) = 1;
+        *reinterpret_cast<uint8_t *>(&words[9]) = OperationArchitecture::BOOLEAN;
+        *reinterpret_cast<uint8_t *>(&words[10]) = 1;
         auto &crc = words[sizeof(words) / 4 - 1];
         crc = EmbeddedIOServices::CRC::CRC32(words, sizeof(words) - 4);
         size_t consumed = 0;

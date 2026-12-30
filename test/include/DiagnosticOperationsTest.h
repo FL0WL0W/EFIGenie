@@ -46,9 +46,14 @@ namespace EFIGenie
             static constexpr auto entries = MakeOperations(Bind<Byte>(1), Bind<Word>(2),
                 Bind<Array>(3), Bind<Pointer>(4), Bind<Sink>(5), Bind<Pair>(6),
                 Bind<NoOutput>(7), Bind<Parameter>(8));
-            static constexpr uint32_t image[] = {1, 8, 2, 12, 0x1234, 3, 8, 4, 8, 5, 8, 6, 8, 7, 8, 8, 8};
+            static constexpr uint32_t ids[] = {1, 2, 3, 4, 5, 6, 7, 8};
+            static constexpr uint32_t image[] = {
+                Instruction{0, 4}.Word, Instruction{1, 8}.Word, 0x1234, Instruction{2, 4}.Word,
+                Instruction{3, 4}.Word, Instruction{4, 4}.Word, Instruction{5, 4}.Word,
+                Instruction{6, 4}.Word, Instruction{7, 4}.Word
+            };
             Word::calls = 0;
-            ASSERT_TRUE(interpreter.Load(image, sizeof(image), entries.data(), entries.size(), roots, std::size(roots)));
+            ASSERT_TRUE(interpreter.Load(image, sizeof(image), {ids, std::size(ids)}, entries.data(), entries.size(), roots, std::size(roots)));
         }
 
         void TearDown() override { interpreter.Clear(); }

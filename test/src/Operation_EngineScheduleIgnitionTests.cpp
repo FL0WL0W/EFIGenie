@@ -28,7 +28,7 @@ namespace UnitTests
         {
             Scheduler::Config config;
             Instruction output;
-        } image{{0}, {1, 8}};
+        } image{{0}, {0, 4}};
         struct Output { void Execute(bool) {} };
         static constexpr auto entry = Bind<Output>(1);
 
@@ -50,7 +50,7 @@ namespace UnitTests
 		{
             timerService = &_timerService;
             Root root{{0, 1}};
-            EXPECT_TRUE(interpreter.Load(&image.output, sizeof(image.output), &entry, 1, &root, 1));
+            EXPECT_TRUE(interpreter.Load(&image.output, sizeof(image.output), {&entry.Id, 1}, &entry, 1, &root, 1));
 
 			EXPECT_CALL(_timerService, GetTicksPerSecond()).WillRepeatedly(Return(5000));
 			_operation = static_cast<Scheduler *>(schedulerEntry.Create(&image.config));
