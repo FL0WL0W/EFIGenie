@@ -1,5 +1,4 @@
 #include "Operations/Operation_EnginePosition.h"
-#include "Config.h"
 
 using namespace OperationArchitecture;
 using namespace ReluctorOperations;

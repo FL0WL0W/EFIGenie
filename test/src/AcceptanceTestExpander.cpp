@@ -1,70 +1,27 @@
-#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "ExpanderMain.h"
-#include "MockAnalogService.h"
-#include "MockDigitalService.h"
-#include "MockPwmService.h"
-#include "MockTimerService.h"
-#include "MockCANService.h"
-#include <fstream>
-using namespace testing;
 
-using namespace OperationArchitecture;
-using namespace EmbeddedIOServices;
-using namespace EmbeddedIOOperations;
-using namespace EFIGenie;
-
-namespace UnitTests
+namespace
 {
-	class AcceptanceTestExpander : public ::testing::Test 
-	{
-		protected:
-		MockAnalogService _analogService;
-		MockDigitalService _digitalService;
-		MockPwmService _pwmService;
-		MockTimerService _timerService;
-		MockCANService _canService;
-		ServiceRegistry _serviceRegistry;
-		void *_config;
-		size_t _sizeOut = 0;
-		ExpanderMain *_expanderMain;
-		callback_t _crankTriggerCallback;
-		callback_t _camTriggerCallback;
+    OperationArchitecture::VariableMap variables;
+    OperationArchitecture::Interpreter interpreter;
 
-		AcceptanceTestExpander()
-		{
-			// size_t uint8_align = alignof(uint8_t);
-			// size_t uint16_align = alignof(uint16_t);
-			// size_t uint32_align = alignof(uint32_t);
-			// size_t uint64_align = alignof(uint64_t);
-			// size_t int8_align = alignof(int8_t);
-			// size_t int16_align = alignof(int16_t);
-			// size_t int32_align = alignof(int32_t);
-			// size_t int64_align = alignof(int64_t);
-			// size_t bool_align = alignof(bool);
-			// size_t float_align = alignof(float);
-			// size_t double_align = alignof(double);
-
-
-			_serviceRegistry.Register<IAnalogService>(&_analogService);
-			_serviceRegistry.Register<IDigitalService>(&_digitalService);
-			_serviceRegistry.Register<IPwmService>(&_pwmService);
-			_serviceRegistry.Register<ITimerService>(&_timerService);
-			_serviceRegistry.Register<ICANService>(&_canService);
-
-			std::ifstream file("config.bin", std::ios::binary | std::ios::ate);
-			std::streamsize size = file.tellg();
-			file.seekg(0, std::ios::beg);
-
-			_config = malloc(size);
-			if (file.read(reinterpret_cast<char *>(_config), size))
-			{
-				_expanderMain = new ExpanderMain(_config, _sizeOut, &_serviceRegistry, new VariableMap());
-			}
-		}
-	};
-
-	TEST_F(AcceptanceTestExpander, ParsingConfigDidNotBreak)
-	{
-	}
+    TEST(ExpanderAcceptanceTest, StartsLoopsAndRejectsCorruptTune)
+    {
+        EFIGenie::ExpanderMain<&variables, EmbeddedIOOperations::EmbeddedIOOperationServices<&interpreter>> runtime;
+        uint32_t words[] = {0, 1, 10001,8, 0};
+        words[0] = sizeof(words) - 8;
+        auto &crc = words[sizeof(words) / 4 - 1];
+        crc = EmbeddedIOServices::CRC::CRC32(words, sizeof(words) - 4);
+        size_t consumed = 0;
+        ASSERT_TRUE(runtime.Start(words, sizeof(words), consumed));
+        EXPECT_EQ(consumed, sizeof(words));
+        EXPECT_NE(variables.Get(1), nullptr);
+        runtime.Loop();
+        runtime.Stop();
+        EXPECT_EQ(variables.Get(1), nullptr);
+        ++crc;
+        EXPECT_FALSE(runtime.Start(words, sizeof(words), consumed));
+        EXPECT_EQ(consumed, 0u);
+    }
 }

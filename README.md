@@ -34,25 +34,35 @@ things to complete but i am at a state where i am testing the ecu. At this point
 `CommunicationHandler_OBD2PIDRequester` and `CommunicationHandler_OBD2PIDResponder`
 use Service `0x01`/`0x41` and 8-bit PIDs. UDS Service `0x22`/`0x62` uses the separate
 `CommunicationHandler_UDSDIDRequester` and `CommunicationHandler_UDSDIDResponder`
-with 16-bit DIDs. Move existing 16-bit `RegisterPID`/`RequestPID` calls to
-`RegisterDID`/`RequestDID`; the service is no longer selected by identifier size.
+with 16-bit DIDs.
 
-To expose a PID responder through a DID range:
+A diagnostic operation returns one value and takes no parameters. Bind the
+responders to the same interpreter as the loaded tune. To map an already
+validated root into both protocols, use a PID mirror.
 
 ```cpp
-EFIGenie::CommunicationHandler_OBD2PIDResponder pids(communicationService);
-EFIGenie::CommunicationHandler_UDSDIDResponder dids(communicationService);
-pids.RegisterPID(0x0c, rpmOperation);
+EFIGenie::CommunicationHandler_OBD2PIDResponder<&interpreter> pids(communicationService);
+EFIGenie::CommunicationHandler_UDSDIDResponder<&interpreter> dids(communicationService);
+pids.RegisterPID(0x0c, rpmRoot);
 dids.RegisterOBD2PIDMirror(0xf4, &pids);
 ```
 
-A request `22 F4 0C` calls the PID responder locally with `01 0C`, captures its
-`41 0C <payload>` response, and returns `62 F4 0C <payload>`. No OBD request is
-sent on the bus. The high byte is configurable; supported-PID bitmap requests
-are mirrored too, and later PID registrations/unregistrations are reflected
-immediately. Explicit `RegisterDID` entries override mirrored entries. Use
-`UnregisterOBD2PIDMirror(highByte)` to remove a mirror. Operations and mirrored
-responders are borrowed and must outlive their registrations.
+A request `22 F4 0C` executes the registered PID operation locally and returns
+`62 F4 0C <payload>`. Mirrors include supported-PID bitmaps. Explicit DIDs take
+precedence. Use `UnregisterOBD2PIDMirror(highByte)` to remove a mirror. Keep
+the loaded tune and mirrored responders alive through their registrations.
+
+In both `EngineMain` and `ExpanderMain`, a tune can use a platform communication
+service or register an ISO-TP channel with instruction 20033. Create the PID
+responder (40011) or DID responder (40012) with its own ID and the communication
+service ID. Then register each reader with 40009 or 40010, specifying the
+responder ID before the diagnostic identifier and child instruction.
+
+Setup runs once per tune in configuration order. Service IDs are scoped by
+type. The runtime processes queued requests in `Loop()`. Stopping the tune
+discards pending requests and removes its responders. Platform services
+registered through `Services::Registry->RegisterPlatform<ICommunicationService>(id, service)`
+remain available across reloads.
 
 The DID responder accepts framed requests containing one or more DIDs, returning
 one combined positive response or a negative response if any requested value is

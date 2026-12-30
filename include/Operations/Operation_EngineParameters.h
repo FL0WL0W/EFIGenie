@@ -1,4 +1,3 @@
-#include "Operations/AbstractOperation.h"
 #include "Operations/Operation_EnginePosition.h"
 #include <tuple>
 
@@ -6,13 +5,10 @@
 #define OPERATION_ENGINEPARAMETERS_H
 namespace EFIGenie
 {
-	class Operation_EngineParameters : public OperationArchitecture::Operation<std::tuple<float, bool, bool>, EnginePosition>
+	class Operation_EngineParameters
 	{
-	protected:
-		volatile bool _sequential;
-		volatile bool _synced;
-	public:		
-		std::tuple<float, bool, bool> Execute(EnginePosition enginePosition) override;
+	public:
+		std::tuple<float, bool, bool> Execute(EnginePosition enginePosition);
 	};
 }
 #endif

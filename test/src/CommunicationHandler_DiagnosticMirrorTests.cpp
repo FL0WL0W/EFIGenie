@@ -1,8 +1,9 @@
+#include "DiagnosticOperationsTest.h"
+#include "CommunicationServiceShim.h"
 #include "CommunicationHandlers/CommunicationHandler_OBD2PIDRequester.h"
 #include "CommunicationHandlers/CommunicationHandler_OBD2PIDResponder.h"
 #include "CommunicationHandlers/CommunicationHandler_UDSDIDRequester.h"
 #include "CommunicationHandlers/CommunicationHandler_UDSDIDResponder.h"
-#include "Operations/Operation.h"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -15,25 +16,6 @@ namespace EFIGenie
 {
 namespace
 {
-	class MirrorWordOperation : public OperationArchitecture::Operation<uint16_t>
-	{
-	public:
-		uint16_t Execute() override { ++calls; return 0x1234; }
-		unsigned calls = 0;
-	};
-
-	class MirrorByteOperation : public OperationArchitecture::Operation<uint8_t>
-	{
-	public:
-		uint8_t Execute() override { return 0x7f; }
-	};
-
-	class MirrorArrayOperation : public OperationArchitecture::Operation<std::array<uint8_t, 4>>
-	{
-	public:
-		std::array<uint8_t, 4> Execute() override { return {{ 0x12, 0x34, 0x56, 0x78 }}; }
-	};
-
 	using Bytes = std::vector<uint8_t>;
 
 	template<class Handler>
@@ -41,93 +23,88 @@ namespace
 	{
 		Bytes response;
 		unsigned sends = 0;
-		EXPECT_EQ(handler.Receive([&](const void *data, size_t size) {
+		EmbeddedIOServices::CommunicationServiceShim reply([&](const void *data, size_t size) {
 			++sends;
 			const auto *bytes = static_cast<const uint8_t *>(data);
 			response.assign(bytes, bytes + size);
-		}, request.data(), request.size()), request.size());
+		});
+		EXPECT_EQ(handler.Receive(&reply, request.data(), request.size()), request.size());
 		EXPECT_EQ(sends, 1u);
 		return response;
 	}
 }
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, PIDAPIUsesEightBitIdentifiers)
+	using CommunicationHandler_DiagnosticMirrorTests = DiagnosticOperationsTest;
+
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, PIDAPIUsesEightBitIdentifiers)
 	{
 		static_assert(std::is_same<decltype(&CommunicationHandler_OBD2PIDRequester::RequestPID),
 			bool (CommunicationHandler_OBD2PIDRequester::*)(uint8_t)>::value, "PID requests must be 8-bit");
-		static_assert(std::is_same<decltype(&CommunicationHandler_OBD2PIDResponder::RegisterPID),
-			bool (CommunicationHandler_OBD2PIDResponder::*)(uint8_t, OperationArchitecture::AbstractOperation *)>::value,
+		static_assert(std::is_same<decltype(&PIDResponder::RegisterPID),
+			bool (PIDResponder::*)(uint8_t, Root)>::value,
 			"PID registrations must be 8-bit");
 	}
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, MirrorUsesConfiguredHighByteWithoutSendingOnPIDBus)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, MirrorUsesConfiguredHighByteWithoutSendingOnPIDBus)
 	{
 		testing::StrictMock<EmbeddedIOServices::MockCommunicationService> pidBus;
-		CommunicationHandler_OBD2PIDResponder pid(&pidBus);
-		CommunicationHandler_UDSDIDResponder did(nullptr);
-		MirrorWordOperation word;
-		ASSERT_TRUE(pid.RegisterPID(0x0c, &word));
+		PIDResponder pid(&pidBus);
+		DIDResponder did(nullptr);
+		ASSERT_TRUE(pid.RegisterPID(0x0c, word));
 		ASSERT_TRUE(did.RegisterOBD2PIDMirror(0xab, &pid));
 		EXPECT_EQ(Read(did, { 0x22, 0xab, 0x0c }), (Bytes{ 0x62, 0xab, 0x0c, 0x12, 0x34 }));
-		EXPECT_EQ(word.calls, 1u);
+		EXPECT_EQ(Word::calls, 1u);
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x0c }), (Bytes{ 0x7f, 0x22, 0x31 }));
 		EXPECT_EQ(Read(did, { 0x22, 0x00, 0x0c }), (Bytes{ 0x7f, 0x22, 0x31 }));
 	}
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, MirrorForwardsLiveSupportedPIDBitmaps)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, MirrorForwardsLiveSupportedPIDBitmaps)
 	{
-		CommunicationHandler_OBD2PIDResponder pid(nullptr);
-		CommunicationHandler_UDSDIDResponder did(nullptr);
-		MirrorByteOperation byte;
+		PIDResponder pid(nullptr);
+		DIDResponder did(nullptr);
 		ASSERT_TRUE(did.RegisterOBD2PIDMirror(0xf4, &pid));
-		ASSERT_TRUE(pid.RegisterPID(0x01, &byte));
-		ASSERT_TRUE(pid.RegisterPID(0x21, &byte));
+		ASSERT_TRUE(pid.RegisterPID(0x01, byte));
+		ASSERT_TRUE(pid.RegisterPID(0x21, byte));
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x00 }), (Bytes{ 0x62, 0xf4, 0x00, 0x80, 0x00, 0x00, 0x01 }));
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x20 }), (Bytes{ 0x62, 0xf4, 0x20, 0x80, 0x00, 0x00, 0x00 }));
 		pid.UnregisterPID(0x21);
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x00 }), (Bytes{ 0x62, 0xf4, 0x00, 0x80, 0x00, 0x00, 0x00 }));
-		ASSERT_TRUE(pid.RegisterPID(0xff, &byte));
+		ASSERT_TRUE(pid.RegisterPID(0xff, byte));
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0xe0 }), (Bytes{ 0x62, 0xf4, 0xe0, 0x00, 0x00, 0x00, 0x02 }));
 	}
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, MixedMultiDIDRequestPreservesOrderAndPayloadBytes)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, MixedMultiDIDRequestPreservesOrderAndPayloadBytes)
 	{
-		CommunicationHandler_OBD2PIDResponder pid(nullptr);
-		CommunicationHandler_UDSDIDResponder did(nullptr);
-		MirrorArrayOperation array;
-		MirrorByteOperation byte;
-		ASSERT_TRUE(pid.RegisterPID(0x0c, &array));
+		PIDResponder pid(nullptr);
+		DIDResponder did(nullptr);
+		ASSERT_TRUE(pid.RegisterPID(0x0c, array));
 		ASSERT_TRUE(did.RegisterOBD2PIDMirror(0xf4, &pid));
-		ASSERT_TRUE(did.RegisterDID(0x000c, &byte));
+		ASSERT_TRUE(did.RegisterDID(0x000c, byte));
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x0c, 0x00, 0x0c, 0xf4, 0x0c }),
 			(Bytes{ 0x62, 0xf4, 0x0c, 0x12, 0x34, 0x56, 0x78, 0x00, 0x0c, 0x7f, 0xf4, 0x0c, 0x12, 0x34, 0x56, 0x78 }));
 	}
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, DirectDIDOverridesMirrorUntilUnregistered)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, DirectDIDOverridesMirrorUntilUnregistered)
 	{
-		CommunicationHandler_OBD2PIDResponder pid(nullptr);
-		CommunicationHandler_UDSDIDResponder did(nullptr);
-		MirrorWordOperation word;
-		MirrorByteOperation byte;
-		ASSERT_TRUE(pid.RegisterPID(0x0c, &word));
+		PIDResponder pid(nullptr);
+		DIDResponder did(nullptr);
+		ASSERT_TRUE(pid.RegisterPID(0x0c, word));
 		ASSERT_TRUE(did.RegisterOBD2PIDMirror(0xf4, &pid));
-		ASSERT_TRUE(did.RegisterDID(0xf40c, &byte));
+		ASSERT_TRUE(did.RegisterDID(0xf40c, byte));
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x0c }), (Bytes{ 0x62, 0xf4, 0x0c, 0x7f }));
-		EXPECT_EQ(word.calls, 0u);
+		EXPECT_EQ(Word::calls, 0u);
 		did.UnregisterDID(0xf40c);
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x0c }), (Bytes{ 0x62, 0xf4, 0x0c, 0x12, 0x34 }));
 		did.UnregisterOBD2PIDMirror(0xf4);
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x0c }), (Bytes{ 0x7f, 0x22, 0x31 }));
 	}
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, MultipleMirrorsCanBeReplacedAndNullIsRejected)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, MultipleMirrorsCanBeReplacedAndNullIsRejected)
 	{
-		CommunicationHandler_OBD2PIDResponder first(nullptr), second(nullptr);
-		CommunicationHandler_UDSDIDResponder did(nullptr);
-		MirrorWordOperation word;
-		MirrorByteOperation byte;
-		ASSERT_TRUE(first.RegisterPID(0x0c, &word));
-		ASSERT_TRUE(second.RegisterPID(0x0c, &byte));
+		PIDResponder first(nullptr), second(nullptr);
+		DIDResponder did(nullptr);
+		ASSERT_TRUE(first.RegisterPID(0x0c, word));
+		ASSERT_TRUE(second.RegisterPID(0x0c, byte));
 		ASSERT_TRUE(did.RegisterOBD2PIDMirror(0xf4, &first));
 		ASSERT_TRUE(did.RegisterOBD2PIDMirror(0xaa, &second));
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x0c, 0xaa, 0x0c }), (Bytes{ 0x62, 0xf4, 0x0c, 0x12, 0x34, 0xaa, 0x0c, 0x7f }));
@@ -136,53 +113,57 @@ namespace
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x0c }), (Bytes{ 0x62, 0xf4, 0x0c, 0x7f }));
 	}
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, UnsupportedMirrorReturnsOnlyNegativeResponse)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, UnsupportedMirrorReturnsOnlyNegativeResponse)
 	{
-		CommunicationHandler_OBD2PIDResponder pid(nullptr);
-		CommunicationHandler_UDSDIDResponder did(nullptr);
-		MirrorByteOperation byte;
+		PIDResponder pid(nullptr);
+		DIDResponder did(nullptr);
 		ASSERT_TRUE(did.RegisterOBD2PIDMirror(0xf4, &pid));
-		ASSERT_TRUE(did.RegisterDID(0xf190, &byte));
+		ASSERT_TRUE(did.RegisterDID(0xf190, byte));
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x0c }), (Bytes{ 0x7f, 0x22, 0x31 }));
 		EXPECT_EQ(Read(did, { 0x22, 0xf1, 0x90, 0xf4, 0x0c }), (Bytes{ 0x7f, 0x22, 0x31 }));
 	}
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, InvalidPayloadAndRegistrationAreRejected)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, ConfiguredReaderFollowsRebindAndRejectsInvalidReplacements)
 	{
-		class PointerOperation : public OperationArchitecture::Operation<void *>
-		{
-			void *Execute() override { return nullptr; }
-		} pointer;
-		class ParameterOperation : public OperationArchitecture::Operation<uint8_t, uint8_t>
-		{
-			uint8_t Execute(uint8_t v) override { return v; }
-		} parameter;
-		CommunicationHandler_OBD2PIDResponder pid(nullptr);
-		CommunicationHandler_UDSDIDResponder did(nullptr);
-		EXPECT_FALSE(did.RegisterDID(0x1234, nullptr));
-		EXPECT_FALSE(did.RegisterDID(0x1234, &parameter));
-		ASSERT_TRUE(did.RegisterDID(0x1234, &pointer));
+		DIDResponder did(nullptr);
+		ASSERT_TRUE(did.RegisterDID(0xf190, word));
+		EXPECT_EQ(Read(did, {0x22, 0xf1, 0x90}), (Bytes{0x62, 0xf1, 0x90, 0x12, 0x34}));
+		EXPECT_FALSE(did.RegisterDID(0xf190, sink));
+		EXPECT_FALSE(did.RegisterDID(0xf190, pair));
+		EXPECT_FALSE(did.RegisterDID(0xf190, noOutput));
+		EXPECT_FALSE(did.RegisterDID(0xf190, {}));
+		const uint32_t replacement = 0x5678;
+		ASSERT_TRUE(interpreter.Override(word.Address, &replacement, sizeof(replacement)));
+		EXPECT_EQ(Read(did, {0x22, 0xf1, 0x90}), (Bytes{0x62, 0xf1, 0x90, 0x56, 0x78}));
+	}
+
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, InvalidPayloadAndRegistrationAreRejected)
+	{
+		PIDResponder pid(nullptr);
+		DIDResponder did(nullptr);
+		EXPECT_FALSE(did.RegisterDID(0x1234, {}));
+		EXPECT_FALSE(did.RegisterDID(0x1234, parameter));
+		ASSERT_TRUE(did.RegisterDID(0x1234, pointer));
 		EXPECT_EQ(Read(did, { 0x22, 0x12, 0x34 }), (Bytes{ 0x7f, 0x22, 0x31 }));
-		ASSERT_TRUE(pid.RegisterPID(0x0c, &pointer));
+		ASSERT_TRUE(pid.RegisterPID(0x0c, pointer));
 		ASSERT_TRUE(did.RegisterOBD2PIDMirror(0xf4, &pid));
 		EXPECT_EQ(Read(did, { 0x22, 0xf4, 0x0c }), (Bytes{ 0x7f, 0x22, 0x31 }));
 	}
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, MalformedFramedDIDRequestsReturnInvalidFormat)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, MalformedFramedDIDRequestsReturnInvalidFormat)
 	{
-		CommunicationHandler_UDSDIDResponder did(nullptr);
+		DIDResponder did(nullptr);
 		for(const auto &request : { Bytes{ 0x22 }, Bytes{ 0x22, 0xf4 }, Bytes{ 0x22, 0xf4, 0x0c, 0xf1 } })
 			EXPECT_EQ(Read(did, request), (Bytes{ 0x7f, 0x22, 0x13 }));
 		EXPECT_EQ(did.Receive({}, nullptr, 0), 0u);
 	}
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, PIDAndDIDHandlersCoexistOnSameBus)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, PIDAndDIDHandlersCoexistOnSameBus)
 	{
 		testing::StrictMock<EmbeddedIOServices::MockCommunicationService> bus;
-		CommunicationHandler_OBD2PIDResponder pid(&bus);
-		CommunicationHandler_UDSDIDResponder did(&bus);
-		MirrorWordOperation word;
-		ASSERT_TRUE(pid.RegisterPID(0x0c, &word));
+		PIDResponder pid(&bus);
+		DIDResponder did(&bus);
+		ASSERT_TRUE(pid.RegisterPID(0x0c, word));
 		ASSERT_TRUE(did.RegisterOBD2PIDMirror(0xf4, &pid));
 		const uint8_t pidRequest[] = { 0x01, 0x0c };
 		const uint8_t didRequest[] = { 0x22, 0xf4, 0x0c };
@@ -198,12 +179,13 @@ namespace
 		EXPECT_EQ(bus.Receive(didRequest, sizeof(didRequest)), sizeof(didRequest));
 	}
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, RequestersKeepLowDIDsSeparateFromPIDs)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, RequestersKeepLowDIDsSeparateFromPIDs)
 	{
 		testing::StrictMock<EmbeddedIOServices::MockCommunicationService> bus;
 		CommunicationHandler_OBD2PIDRequester pid(&bus);
 		CommunicationHandler_UDSDIDRequester did(&bus);
-		unsigned pidCalls = 0, didCalls = 0;
+		unsigned pidCalls = 0;
+		unsigned didCalls = 0;
 		pid.RegisterReceivedPID(0x0c, [&](const void *, size_t) { ++pidCalls; });
 		const auto removed = did.RegisterReceivedDID(0x000c, [&](const void *, size_t) { ADD_FAILURE(); });
 		did.UnregisterReceivedDID(removed);
@@ -228,10 +210,10 @@ namespace
 		EXPECT_EQ(didCalls, 1u);
 	}
 
-	TEST(CommunicationHandler_DiagnosticMirrorTests, RespondersRejectOtherServiceAndRequestersNeedBus)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, RespondersRejectOtherServiceAndRequestersNeedBus)
 	{
-		CommunicationHandler_OBD2PIDResponder pid(nullptr);
-		CommunicationHandler_UDSDIDResponder did(nullptr);
+		PIDResponder pid(nullptr);
+		DIDResponder did(nullptr);
 		const uint8_t pidRequest[] = { 0x01, 0x0c };
 		const uint8_t didRequest[] = { 0x22, 0x00, 0x0c };
 		EXPECT_EQ(pid.Receive({}, didRequest, sizeof(didRequest)), 0u);

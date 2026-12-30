@@ -1,6 +1,6 @@
+#include "DiagnosticOperationsTest.h"
 #include "CommunicationHandlers/CommunicationHandler_OBD2PIDRequester.h"
 #include "CommunicationHandlers/CommunicationHandler_OBD2PIDResponder.h"
-#include "Operations/Operation.h"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -11,34 +11,13 @@
 
 namespace EFIGenie
 {
-	class BytePIDOperation : public OperationArchitecture::Operation<uint8_t>
-	{
-	public:
-		explicit BytePIDOperation(uint8_t value) : _value(value) {}
-		uint8_t Execute() override { return _value; }
+	using CommunicationHandler_OBD2PIDTests = DiagnosticOperationsTest;
 
-	private:
-		uint8_t _value;
-	};
-
-	class WordPIDOperation : public OperationArchitecture::Operation<uint16_t>
-	{
-	public:
-		uint16_t Execute() override { return 0x1234; }
-	};
-
-	class ByteArrayPIDOperation : public OperationArchitecture::Operation<std::array<uint8_t, 4>>
-	{
-	public:
-		std::array<uint8_t, 4> Execute() override { return {{ 0x12, 0x34, 0x56, 0x78 }}; }
-	};
-
-	TEST(CommunicationHandler_OBD2PIDTests, RegisteredPIDReturnsOperationPayload)
+	TEST_F(CommunicationHandler_OBD2PIDTests, RegisteredPIDReturnsOperationPayload)
 	{
 		EmbeddedIOServices::MockCommunicationService communicationService;
-		CommunicationHandler_OBD2PIDResponder service(&communicationService);
-		BytePIDOperation operation(0x7f);
-		ASSERT_TRUE(service.RegisterPID(0x04, &operation));
+		PIDResponder service(&communicationService);
+		ASSERT_TRUE(service.RegisterPID(0x04, byte));
 
 		EXPECT_CALL(communicationService, Send(testing::_, 3))
 			.WillOnce([](const void *data, size_t) {
@@ -50,12 +29,11 @@ namespace EFIGenie
 		EXPECT_EQ(communicationService.Receive(request, sizeof(request)), sizeof(request));
 	}
 
-	TEST(CommunicationHandler_OBD2PIDTests, ScalarPayloadUsesNetworkByteOrder)
+	TEST_F(CommunicationHandler_OBD2PIDTests, ScalarPayloadUsesNetworkByteOrder)
 	{
 		EmbeddedIOServices::MockCommunicationService communicationService;
-		CommunicationHandler_OBD2PIDResponder service(&communicationService);
-		WordPIDOperation operation;
-		ASSERT_TRUE(service.RegisterPID(0x0c, &operation));
+		PIDResponder service(&communicationService);
+		ASSERT_TRUE(service.RegisterPID(0x0c, word));
 
 		EXPECT_CALL(communicationService, Send(testing::_, 4))
 			.WillOnce([](const void *data, size_t) {
@@ -67,12 +45,11 @@ namespace EFIGenie
 		EXPECT_EQ(communicationService.Receive(request, sizeof(request)), sizeof(request));
 	}
 
-	TEST(CommunicationHandler_OBD2PIDTests, OtherPayloadPreservesOperationByteOrder)
+	TEST_F(CommunicationHandler_OBD2PIDTests, OtherPayloadPreservesOperationByteOrder)
 	{
 		EmbeddedIOServices::MockCommunicationService communicationService;
-		CommunicationHandler_OBD2PIDResponder service(&communicationService);
-		ByteArrayPIDOperation operation;
-		ASSERT_TRUE(service.RegisterPID(0x0d, &operation));
+		PIDResponder service(&communicationService);
+		ASSERT_TRUE(service.RegisterPID(0x0d, array));
 
 		EXPECT_CALL(communicationService, Send(testing::_, 6))
 			.WillOnce([](const void *data, size_t) {
@@ -84,10 +61,10 @@ namespace EFIGenie
 		EXPECT_EQ(communicationService.Receive(request, sizeof(request)), sizeof(request));
 	}
 
-	TEST(CommunicationHandler_OBD2PIDTests, UnsupportedService1PIDsAreConsumed)
+	TEST_F(CommunicationHandler_OBD2PIDTests, UnsupportedService1PIDsAreConsumed)
 	{
 		EmbeddedIOServices::MockCommunicationService communicationService;
-		CommunicationHandler_OBD2PIDResponder service(&communicationService);
+		PIDResponder service(&communicationService);
 		const uint8_t unsupportedService[] = { 0x02, 0x04 };
 		const uint8_t unsupportedPID[] = { 0x01, 0x05 };
 		const uint8_t incompleteService1[] = { 0x01 };
@@ -98,26 +75,20 @@ namespace EFIGenie
 		EXPECT_EQ(communicationService.Receive(incompleteService1, sizeof(incompleteService1)), 0u);
 	}
 
-	TEST(CommunicationHandler_OBD2PIDTests, RejectsOperationsWithParameters)
+	TEST_F(CommunicationHandler_OBD2PIDTests, RejectsOperationsWithParameters)
 	{
-		class ParameterOperation : public OperationArchitecture::Operation<uint8_t, uint8_t>
-		{
-			uint8_t Execute(uint8_t value) override { return value; }
-		} operation;
-
 		EmbeddedIOServices::MockCommunicationService communicationService;
-		CommunicationHandler_OBD2PIDResponder service(&communicationService);
-		EXPECT_FALSE(service.RegisterPID(0x04, &operation));
+		PIDResponder service(&communicationService);
+		EXPECT_FALSE(service.RegisterPID(0x04, parameter));
 	}
 
-	TEST(CommunicationHandler_OBD2PIDTests, SupportedPIDRequestReturnsBitmap)
+	TEST_F(CommunicationHandler_OBD2PIDTests, SupportedPIDRequestReturnsBitmap)
 	{
 		EmbeddedIOServices::MockCommunicationService communicationService;
-		CommunicationHandler_OBD2PIDResponder service(&communicationService);
-		BytePIDOperation operation(0);
-		ASSERT_TRUE(service.RegisterPID(0x01, &operation));
-		ASSERT_TRUE(service.RegisterPID(0x08, &operation));
-		ASSERT_TRUE(service.RegisterPID(0x1f, &operation));
+		PIDResponder service(&communicationService);
+		ASSERT_TRUE(service.RegisterPID(0x01, byte));
+		ASSERT_TRUE(service.RegisterPID(0x08, byte));
+		ASSERT_TRUE(service.RegisterPID(0x1f, byte));
 
 		EXPECT_CALL(communicationService, Send(testing::_, 6))
 			.WillOnce([](const void *data, size_t) {
@@ -129,12 +100,11 @@ namespace EFIGenie
 		EXPECT_EQ(communicationService.Receive(request, sizeof(request)), sizeof(request));
 	}
 
-	TEST(CommunicationHandler_OBD2PIDTests, SupportedPIDBitmapAdvertisesNextPage)
+	TEST_F(CommunicationHandler_OBD2PIDTests, SupportedPIDBitmapAdvertisesNextPage)
 	{
 		EmbeddedIOServices::MockCommunicationService communicationService;
-		CommunicationHandler_OBD2PIDResponder service(&communicationService);
-		BytePIDOperation operation(0);
-		ASSERT_TRUE(service.RegisterPID(0x21, &operation));
+		PIDResponder service(&communicationService);
+		ASSERT_TRUE(service.RegisterPID(0x21, byte));
 
 		EXPECT_CALL(communicationService, Send(testing::_, 6))
 			.WillOnce([](const void *data, size_t) {
@@ -155,7 +125,7 @@ namespace EFIGenie
 		EXPECT_EQ(communicationService.Receive(nextPageRequest, sizeof(nextPageRequest)), sizeof(nextPageRequest));
 	}
 
-	TEST(CommunicationHandler_OBD2PIDTests, RequestPIDSendsService1Request)
+	TEST_F(CommunicationHandler_OBD2PIDTests, RequestPIDSendsService1Request)
 	{
 		EmbeddedIOServices::MockCommunicationService communicationService;
 		CommunicationHandler_OBD2PIDRequester service(&communicationService);
@@ -168,7 +138,7 @@ namespace EFIGenie
 		EXPECT_TRUE(service.RequestPID(0x0c));
 	}
 
-	TEST(CommunicationHandler_OBD2PIDTests, MatchingService1ResponseCallsRegisteredCallback)
+	TEST_F(CommunicationHandler_OBD2PIDTests, MatchingService1ResponseCallsRegisteredCallback)
 	{
 		EmbeddedIOServices::MockCommunicationService communicationService;
 		CommunicationHandler_OBD2PIDRequester service(&communicationService);
@@ -188,7 +158,7 @@ namespace EFIGenie
 		EXPECT_EQ(calls, 1u);
 	}
 
-	TEST(CommunicationHandler_OBD2PIDTests, UnregisterReceivedPIDStopsCallback)
+	TEST_F(CommunicationHandler_OBD2PIDTests, UnregisterReceivedPIDStopsCallback)
 	{
 		EmbeddedIOServices::MockCommunicationService communicationService;
 		CommunicationHandler_OBD2PIDRequester service(&communicationService);
@@ -201,7 +171,7 @@ namespace EFIGenie
 		EXPECT_EQ(calls, 0u);
 	}
 
-	TEST(CommunicationHandler_OBD2PIDTests, MultipleCallbacksCanRegisterForSamePID)
+	TEST_F(CommunicationHandler_OBD2PIDTests, MultipleCallbacksCanRegisterForSamePID)
 	{
 		EmbeddedIOServices::MockCommunicationService communicationService;
 		CommunicationHandler_OBD2PIDRequester service(&communicationService);
@@ -216,7 +186,7 @@ namespace EFIGenie
 		EXPECT_EQ(secondCalls, 1u);
 	}
 
-	TEST(CommunicationHandler_OBD2PIDTests, UnregisterReceivedPIDOnlyRemovesMatchingRegistration)
+	TEST_F(CommunicationHandler_OBD2PIDTests, UnregisterReceivedPIDOnlyRemovesMatchingRegistration)
 	{
 		EmbeddedIOServices::MockCommunicationService communicationService;
 		CommunicationHandler_OBD2PIDRequester service(&communicationService);

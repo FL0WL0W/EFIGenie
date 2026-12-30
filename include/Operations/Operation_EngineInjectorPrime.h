@@ -1,25 +1,53 @@
+#pragma once
+
+#include "Operations/CancelTasks.h"
 #include "Operations/Operation.h"
-#include "ServiceRegistry.h"
-#include "Operations/OperationFactory.h"
+#include <new>
 #include "ITimerService.h"
 
-#ifndef OPERATION_ENGINEINJECTORPRIME_H
-#define OPERATION_ENGINEINJECTORPRIME_H
 namespace EFIGenie
 {
-	class Operation_EngineInjectorPrime : public OperationArchitecture::Operation<void, float>
-	{
-	protected:
-		EmbeddedIOServices::ITimerService * const _timerService;
-		OperationArchitecture::AbstractOperation * const _operation;
-		EmbeddedIOServices::Task * const _closeTask;
-	public:		
-        Operation_EngineInjectorPrime(EmbeddedIOServices::ITimerService * const timerService, OperationArchitecture::AbstractOperation * const _operation);
-		~Operation_EngineInjectorPrime();
+    template<EmbeddedIOServices::ITimerService *const &TimerService,
+             OperationArchitecture::Interpreter *const &Interpreter>
+    class Operation_EngineInjectorPrime
+    {
+    protected:
+        OperationArchitecture::Operation<Interpreter> _output;
+        EmbeddedIOServices::Task _closeTask{nullptr};
+        volatile bool _open = false;
 
-		void Execute(float time) override;
+    public:
+        static constexpr OperationArchitecture::OperationSignature ChildSignature{0, 1};
 
-		static OperationArchitecture::AbstractOperation *Create(const void *config, size_t &sizeOut, const EmbeddedIOOperations::ServiceRegistry *serviceRegistry, OperationArchitecture::OperationFactory *factory);
-	};
+        static void *Create(const void *data)
+        {
+            return new (std::nothrow) Operation_EngineInjectorPrime(static_cast<const OperationArchitecture::Instruction *>(data));
+        }
+
+        explicit Operation_EngineInjectorPrime(const OperationArchitecture::Instruction *output) :
+            _output{output} { }
+
+        void Initialize()
+        {
+            _closeTask.CallBack = [this]() { _output.Execute(false); _open = false; };
+        }
+
+        ~Operation_EngineInjectorPrime()
+        {
+            if (!_closeTask.CallBack) return;
+            CancelTasks(*TimerService, &_closeTask);
+            if (_open) _output.Execute(false);
+        }
+
+        Operation_EngineInjectorPrime(const Operation_EngineInjectorPrime &) = delete;
+        Operation_EngineInjectorPrime &operator=(const Operation_EngineInjectorPrime &) = delete;
+
+        void Execute(float time)
+        {
+            _output.Execute(true);
+            _open = true;
+            TimerService->ScheduleTask(&_closeTask, TimerService->GetTick() +
+                static_cast<EmbeddedIOServices::tick_t>(time * TimerService->GetTicksPerSecond()));
+        }
+    };
 }
-#endif

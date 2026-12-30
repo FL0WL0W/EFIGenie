@@ -1,4 +1,4 @@
-#include "Operations/Operation.h"
+#include "Operations/Binding.h"
 #include "ReluctorResult.h"
 
 #ifndef OPERATION_ENGINEPOSITION_H
@@ -12,16 +12,22 @@ namespace EFIGenie
 		EnginePosition() : Sequential(false) {}
 	};
 
-	class Operation_EnginePosition : public OperationArchitecture::Operation<EnginePosition, ReluctorOperations::ReluctorResult, ReluctorOperations::ReluctorResult>
+	class Operation_EnginePosition
 	{
 	protected:
 		EnginePosition _previousPreviousReluctorResult;
 		EnginePosition _previousReluctorResult;
 		const bool _crankPriority;
-	public:		
+	public:
+        template<bool CrankPriority>
+        static void *Create(const void *)
+        {
+            return new (std::nothrow) Operation_EnginePosition(CrankPriority);
+        }
+
         Operation_EnginePosition(const bool crankPriority);
 
-		EnginePosition Execute(ReluctorOperations::ReluctorResult crankPosition, ReluctorOperations::ReluctorResult camPosition) override;
+		EnginePosition Execute(ReluctorOperations::ReluctorResult crankPosition, ReluctorOperations::ReluctorResult camPosition);
 	};
 }
 #endif
