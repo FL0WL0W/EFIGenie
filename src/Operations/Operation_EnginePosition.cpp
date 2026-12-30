@@ -11,7 +11,7 @@ namespace EFIGenie
 
 	EnginePosition Operation_EnginePosition::Execute(ReluctorResult crankPosition, ReluctorResult camPosition)
 	{
-		EnginePosition ret;
+		alignas(4) EnginePosition ret;
 		ret.Synced = false;
 		if(crankPosition.Synced)
 		{
