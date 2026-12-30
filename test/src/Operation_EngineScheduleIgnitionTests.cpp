@@ -16,7 +16,7 @@ namespace UnitTests
 	protected:
         struct Timer : MockTimerService
         {
-            size_t Pending() { ReturnCallBack(); return _taskMap.size(); }
+            size_t Pending() { ReturnCallBack(); return PendingTaskCount(); }
         } _timerService;
         inline static ITimerService *timerService;
         inline static Interpreter interpreter;
