@@ -21,13 +21,6 @@ namespace EFIGenie
             const auto *header = ConfigHeader::Read(config, capacity);
             if (!header) return false;
 
-            Variables->Initialize(header->VariableCount);
-            if (header->VariableCount && !Variables->Get(header->VariableCount))
-            {
-                this->Stop();
-                return false;
-            }
-
             Operation preSync;
             if (!this->LoadOperations(*header, {
                 _inputs,

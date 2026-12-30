@@ -24,9 +24,9 @@ namespace EFIGenie
 		const bool _crankPriority;
 	public:
         template<bool CrankPriority>
-        static void *Create(const void *)
+        static void *Create(OperationArchitecture::StateArena &arena, const void *)
         {
-            return new (std::nothrow) Operation_EnginePosition(CrankPriority);
+            return arena.Create<Operation_EnginePosition>(CrankPriority);
         }
 
         Operation_EnginePosition(const bool crankPriority);

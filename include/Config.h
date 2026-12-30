@@ -69,8 +69,9 @@ namespace EFIGenie
             DiagnosticRequests<Interpreter>.Clear();
             Services::Registry->ClearTune();
             Interpreter->Clear();
-            Variables->Clear();
         }
+        size_t StateBytes() const { return Interpreter->StateBytes(); }
+        size_t StateCapacity() const { return Interpreter->StateCapacity(); }
         size_t InstanceCount() const { return Interpreter->InstanceCount(); }
         bool Override(const OperationArchitecture::Instruction *key, const void *config, size_t bytes)
         {
@@ -101,7 +102,7 @@ namespace EFIGenie
             constexpr auto &entries = EFIGenieOperationRegistry<Services>::template Entries<Variables>;
             if (!Interpreter->Load(header.Instructions(), header.InstructionBytes(),
                                    {header.OperationIds(), header.OperationCount},
-                                   entries.data(), entries.size(), requests, R)) return false;
+                                   entries.data(), entries.size(), requests, R, Variables, header.VariableCount)) return false;
 
             for (size_t i = 0; i < R; ++i)
                 operations[i].Target.Address = requests[i].Address;

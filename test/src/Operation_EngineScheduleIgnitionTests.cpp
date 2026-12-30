@@ -39,10 +39,13 @@ namespace UnitTests
                 if (tick == _timerService.GetTick()) _timerService.ReturnCallBackPrivateFunction();
             });
             schedulerEntry.Destroy(_operation);
+            arena = StateArena(storage, sizeof(storage));
             testing::Mock::VerifyAndClearExpectations(&_timerService);
             EXPECT_CALL(_timerService, GetTicksPerSecond()).WillRepeatedly(Return(5000));
         }
 
+		alignas(Scheduler) uint8_t storage[sizeof(Scheduler)];
+		StateArena arena{storage, sizeof(storage)};
 		Scheduler *_operation;
 		EnginePosition _enginePosition;
 
@@ -53,7 +56,7 @@ namespace UnitTests
             EXPECT_TRUE(interpreter.Load(&image.output, sizeof(image.output), {&entry.Id, 1}, &entry, 1, &root, 1));
 
 			EXPECT_CALL(_timerService, GetTicksPerSecond()).WillRepeatedly(Return(5000));
-			_operation = static_cast<Scheduler *>(schedulerEntry.Create(&image.config));
+			_operation = static_cast<Scheduler *>(schedulerEntry.Create(arena, &image.config));
 			_operation->Initialize();
 		}
 
@@ -148,7 +151,7 @@ namespace UnitTests
 
 		// Reset operation
 		Destroy();
-		_operation = static_cast<Scheduler *>(schedulerEntry.Create(&image.config));
+		_operation = static_cast<Scheduler *>(schedulerEntry.Create(arena, &image.config));
 		_operation->Initialize();
 
 		SetupSyncedPosition(1000, 0, 3600, false);
@@ -173,7 +176,7 @@ namespace UnitTests
 
 		// Reset operation
 		Destroy();
-		_operation = static_cast<Scheduler *>(schedulerEntry.Create(&image.config));
+		_operation = static_cast<Scheduler *>(schedulerEntry.Create(arena, &image.config));
 		_operation->Initialize();
 
 		SetupSyncedPosition(1000, 0, 3600, false);

@@ -19,9 +19,9 @@ namespace EFIGenie
     public:
         static constexpr OperationArchitecture::OperationSignature ChildSignature{0, 1};
 
-        static void *Create(const void *data)
+        static void *Create(OperationArchitecture::StateArena &arena, const void *data)
         {
-            return new (std::nothrow) Operation_EngineInjectorPrime(static_cast<const OperationArchitecture::Instruction *>(data));
+            return arena.Create<Operation_EngineInjectorPrime>(static_cast<const OperationArchitecture::Instruction *>(data));
         }
 
         explicit Operation_EngineInjectorPrime(const OperationArchitecture::Instruction *output) :
