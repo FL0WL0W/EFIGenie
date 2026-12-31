@@ -27,9 +27,20 @@ namespace UnitTests
         struct
         {
             Operation_EngineScheduleIgnitionConfig<&interpreter> config;
+            float angle;
             Instruction output;
-        } image{{0}, {0, 4}};
-        struct Output { void Execute(bool) {} };
+        } image{{1}, 0, {0, 4}};
+        struct
+        {
+            Operation_EngineScheduleIgnitionConfig<&interpreter> config;
+            float angles[4];
+            Instruction output;
+        } shared{{4}, {60, 240, 420, 600}, {0, 4}};
+        struct Output
+        {
+            inline static bool high;
+            void Execute(bool value) { high = value; }
+        };
         static constexpr auto entry = Bind<Output>(1);
 
         void Destroy()
@@ -193,9 +204,9 @@ namespace UnitTests
 		SetupSyncedPosition(1000, 0, 5000, false); // One timer tick per degree.
 		EXPECT_CALL(_timerService, GetTick()).WillRepeatedly(Return(1000));
 
-		image.config.TDC = 45;
+		image.angle = 45;
 		const auto first = _operation->Execute(_enginePosition, true, 0.003f, 10, 0.0005f);
-		image.config.TDC = 90;
+		image.angle = 90;
 		const auto second = _operation->Execute(_enginePosition, true, 0.003f, 10, 0.0005f);
 
 		EXPECT_EQ(std::get<0>(first) + 45, std::get<0>(second));
@@ -243,4 +254,43 @@ namespace UnitTests
 		ASSERT_GT(igniteAt, dwellAt);
 		ASSERT_EQ(igniteAt - dwellAt, 1); // at least 1 tick
 	}
+    TEST_F(Operation_EngineScheduleIgnitionTests, SharedCoilUsesOneTaskPairAndFoldsCrankAngles)
+    {
+        Destroy();
+        interpreter.Clear();
+        Root root{{0, 1}};
+        ASSERT_TRUE(interpreter.Load(&shared.output, sizeof(shared.output), {&entry.Id, 1}, &entry, 1, &root, 1));
+        _operation = static_cast<Scheduler *>(schedulerEntry.Create(arena, &shared.config));
+        ASSERT_TRUE(_operation->Initialize());
+        tick_t now = 0xfffffff0;
+        EXPECT_CALL(_timerService, GetTick()).WillRepeatedly([&] { return now; });
+        EXPECT_CALL(_timerService, ScheduleCallBack(_)).WillRepeatedly(Return());
+        const auto origin = now;
+        SetupSyncedPosition(now, 0, 5000, true);
+        const auto run = [&] { return _operation->Execute(_enginePosition, true, .003f, 0.f, .0005f); };
+        Output::high = false;
+        const auto first = run();
+        EXPECT_EQ(std::get<0>(first), origin + 45);
+        EXPECT_EQ(std::get<1>(first), origin + 60);
+        now = origin + 45;
+        _timerService.ReturnCallBackPrivateFunction();
+        EXPECT_TRUE(Output::high);
+        EXPECT_EQ(std::get<1>(run()), origin + 60);
+        now = origin + 60;
+        _timerService.ReturnCallBackPrivateFunction();
+        EXPECT_FALSE(Output::high);
+        _enginePosition.Sequential = false;
+        EXPECT_EQ(std::get<1>(run()), origin + 240);
+        now = origin + 225;
+        _timerService.ReturnCallBackPrivateFunction();
+        EXPECT_TRUE(Output::high);
+        _enginePosition.Synced = false;
+        run();
+        now = origin + 240;
+        _timerService.ReturnCallBackPrivateFunction();
+        EXPECT_FALSE(Output::high);
+        EXPECT_EQ(_timerService.Pending(), 0u);
+        EXPECT_CALL(_timerService, GetTick()).WillRepeatedly(Return(now));
+    }
+
 }

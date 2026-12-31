@@ -62,14 +62,16 @@ namespace
         std::array<float, N> angles;
         Instruction child{0, sizeof(Instruction)};
 
-        constexpr Tune(std::array<float, N> list, float delay = 0, float deviation = 0) :
-            config{delay, deviation, N}, angles(list) { }
+        constexpr Tune(std::array<float, N> list, float deviation = 0) :
+            config{deviation, N}, angles(list) { }
     };
 
     class EngineScheduleAngles : public testing::Test
     {
     protected:
-        Root root{{0, 1}};
+        Root root{{0, 3}};
+        float offset = 0;
+        float delay = 0;
 
         void SetUp() override
         {
@@ -105,7 +107,7 @@ namespace
             position.CalculatedTick = tick;
             position.Position = angle;
             position.PositionDot = speed;
-            Operation<&interpreter>{root.Address}.Execute(position);
+            Operation<&interpreter>{root.Address}.Execute(position, offset, delay);
         }
     };
 
@@ -122,7 +124,8 @@ namespace
 
     TEST_F(EngineScheduleAngles, DelayIsInSecondsAndDoesNotMoveAfterCrossing)
     {
-        static constexpr Tune<2> tune{{0, 20}, .003f};
+        static constexpr Tune<2> tune{{0, 20}};
+        delay = .003f;
         ASSERT_TRUE(Load(tune));
         Position(100, 710);
         Position(115, 5, 5000);
@@ -151,7 +154,8 @@ namespace
 
     TEST_F(EngineScheduleAngles, ToleranceUsesTheArmedDeadlineAndSkipsTimerWakeups)
     {
-        static constexpr Tune<1> tune{{90}, .003f, 2.f};
+        static constexpr Tune<1> tune{{90}, 2.f};
+        delay = .003f;
         ASSERT_TRUE(Load(tune));
         Position(100, 0); // 190 + 30 ticks
         Position(110, 11);
@@ -170,7 +174,7 @@ namespace
 
     TEST_F(EngineScheduleAngles, ToleranceScalesWithSpeedAndAppliesIndependentlyToEachAngle)
     {
-        static constexpr Tune<2> tune{{30, 90}, 0, 2.f};
+        static constexpr Tune<2> tune{{30, 90}, 2.f};
         ASSERT_TRUE(Load(tune));
         Position(100, 0); // deadlines at 130 and 190
         Position(120, 27, 5000); // predicted 126 and 246, two ticks per degree
@@ -184,7 +188,7 @@ namespace
 
     TEST_F(EngineScheduleAngles, FractionalToleranceAcrossTimerRollover)
     {
-        static constexpr Tune<1> tune{{10}, 0, .5f};
+        static constexpr Tune<1> tune{{10}, .5f};
         ASSERT_TRUE(Load(tune));
         Position(UINT32_MAX - 19, 0, 5000); // deadline at tick zero
         Position(UINT32_MAX - 9, 5.5f, 5000);
@@ -198,7 +202,7 @@ namespace
 
     TEST_F(EngineScheduleAngles, JitterAcrossZeroDoesNotRepeatOrPullOtherAnglesForward)
     {
-        static constexpr Tune<2> tune{{0, 90}, 0, 1.f};
+        static constexpr Tune<2> tune{{0, 90}, 1.f};
         ASSERT_TRUE(Load(tune));
         Position(100, 719);
         timer.Advance(101);
@@ -248,7 +252,8 @@ namespace
 
     TEST_F(EngineScheduleAngles, CrossingDuringAccelerationKeepsItsDelay)
     {
-        static constexpr Tune<1> tune{{90}, .003f};
+        static constexpr Tune<1> tune{{90}};
+        delay = .003f;
         ASSERT_TRUE(Load(tune));
         Position(100, 80);
         Position(107, 94, 20000);
@@ -274,7 +279,7 @@ namespace
 
     TEST_F(EngineScheduleAngles, SwitchingCycleLengthAtTheFiringAngleDoesNotFireAgain)
     {
-        static constexpr Tune<1> tune{{90}, 0, 1.f};
+        static constexpr Tune<1> tune{{90}, 1.f};
         ASSERT_TRUE(Load(tune));
         Position(100, 80, 10000, false);
         timer.Advance(110);
@@ -324,9 +329,109 @@ namespace
         for (tick_t i = 0; i < 10; ++i) EXPECT_EQ(samples[i], UINT32_MAX - 4 + i);
     }
 
+    TEST_F(EngineScheduleAngles, OffsetsChangeWithTheSamePositionReading)
+    {
+        static constexpr Tune<1> tune{{90}};
+        ASSERT_TRUE(Load(tune));
+        Position(100, 0);
+        offset = 20;
+        Position(100, 0);
+        delay = .001f;
+        Position(100, 0);
+        timer.Advance(219);
+        EXPECT_TRUE(samples.empty());
+        timer.Advance(220);
+        EXPECT_EQ(samples, (std::vector<tick_t>{220}));
+    }
+
+    TEST_F(EngineScheduleAngles, NegativeOffsetWrapsWithCrankOnlyAndCoalescesEquivalentAngles)
+    {
+        static constexpr Tune<2> tune{{0, 360}};
+        ASSERT_TRUE(Load(tune));
+        offset = -370;
+        Position(100, 330, 10000, false);
+        timer.Advance(119);
+        EXPECT_TRUE(samples.empty());
+        timer.Advance(120);
+        EXPECT_EQ(samples, (std::vector<tick_t>{120}));
+    }
+
+    TEST_F(EngineScheduleAngles, DelayChangeAffectsOnlyFutureCrossings)
+    {
+        static constexpr Tune<2> tune{{10, 40}, 2.f};
+        ASSERT_TRUE(Load(tune));
+        delay = .003f;
+        Position(100, 0);
+        delay = .001f;
+        Position(115, 15);
+        delay = .0009f; // less than angular tolerance, but changes the delay
+        Position(125, 25);
+        timer.Advance(139);
+        EXPECT_TRUE(samples.empty());
+        timer.Advance(140);
+        timer.Advance(149);
+        EXPECT_EQ(samples, (std::vector<tick_t>{140, 149}));
+    }
+
+    TEST_F(EngineScheduleAngles, LongerDelayCannotReplayACrossingThatAlreadyFired)
+    {
+        static constexpr Tune<1> tune{{10}};
+        ASSERT_TRUE(Load(tune));
+        Position(100, 0);
+        timer.Advance(110);
+        delay = .020f;
+        Position(110, 10);
+        timer.Advance(310);
+        EXPECT_EQ(samples, (std::vector<tick_t>{110}));
+        timer.Advance(1030);
+        EXPECT_EQ(samples, (std::vector<tick_t>{110, 1030}));
+    }
+
+    TEST_F(EngineScheduleAngles, PositiveOffsetAndDelayWrapAcrossCycleAndTimer)
+    {
+        static constexpr Tune<1> tune{{715}};
+        ASSERT_TRUE(Load(tune));
+        offset = 10;
+        delay = .001f;
+        Position(UINT32_MAX - 19, 710);
+        timer.Advance(4);
+        EXPECT_TRUE(samples.empty());
+        timer.Advance(5);
+        EXPECT_EQ(samples, (std::vector<tick_t>{5}));
+    }
+
+    TEST_F(EngineScheduleAngles, InvalidOffsetsCancelAndAValidReadingCanRearm)
+    {
+        static constexpr Tune<1> tune{{90}};
+        ASSERT_TRUE(Load(tune));
+        for (float invalid : {-0.001f, 200000.f, std::numeric_limits<float>::infinity(),
+                              std::numeric_limits<float>::quiet_NaN()})
+        {
+            delay = 0;
+            Position(100, 0);
+            ASSERT_EQ(timer.Pending(), 1u);
+            delay = invalid;
+            Position(100, 0);
+            EXPECT_EQ(timer.Pending(), 0u);
+        }
+        delay = 0;
+        Position(100, 0);
+        offset = std::numeric_limits<float>::infinity();
+        Position(100, 0);
+        EXPECT_EQ(timer.Pending(), 0u);
+        offset = 5.f;
+        Position(100, 0);
+        timer.Advance(195);
+        EXPECT_EQ(samples, (std::vector<tick_t>{195}));
+    }
+
     TEST_F(EngineScheduleAngles, RejectsInvalidTuneAndChildSignature)
     {
         Tune<1> tune{{90}};
+        static_assert(sizeof(tune.config) == 8);
+        root.Signature = {0, 1};
+        EXPECT_FALSE(Load(tune));
+        root.Signature = {0, 3};
         tune.config.Count = 0;
         EXPECT_FALSE(Load(tune));
         tune.config.Count = 2;
@@ -343,11 +448,6 @@ namespace
         tune.config.AngularDeviation = std::numeric_limits<float>::infinity();
         EXPECT_FALSE(Load(tune));
         tune.config.AngularDeviation = 0;
-        tune.config.Delay = -0.001f;
-        EXPECT_FALSE(Load(tune));
-        tune.config.Delay = std::numeric_limits<float>::infinity();
-        EXPECT_FALSE(Load(tune));
-        tune.config.Delay = 0;
         tune.angles[0] = std::numeric_limits<float>::quiet_NaN();
         EXPECT_FALSE(Load(tune));
         tune.angles[0] = 90;

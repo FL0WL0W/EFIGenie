@@ -9,7 +9,7 @@ namespace EFIGenie
 {
     // Validate and initialize the embedded DigitalPinWrite
     // first. Acquire its physical channel once, then let hardware drive both
-    // edges. The tune and the two operation signatures stay unchanged.
+    // edges and any following pulses on that channel.
     template<class Services, class C>
     class ETPUScheduler
     {
@@ -30,11 +30,22 @@ namespace EFIGenie
         bool _sequential = false;
         uint32_t _sequence = 0;
         uint32_t _pending = 0;
+        struct Depth
+        {
+            uint8_t Sequential;
+            uint8_t Crank;
+        };
+        struct Empty {};
+        [[no_unique_address]] std::conditional_t<Ignition, Depth, Empty> _following{};
 
     public:
         bool Validate() const
         {
-            if (!std::isfinite(_config.TDC)) return false;
+            if constexpr (Ignition)
+            {
+                if (_config.Count > 2 * Service::MaxFollowing) return false;
+            }
+            else if (!std::isfinite(_config.TDC)) return false;
             const auto output = _config.Output();
             const auto *op = output.Address;
             if (!Services::Interpreter->IsOperation(op, Output::Id) ||
@@ -49,7 +60,16 @@ namespace EFIGenie
             if (!output.Initialize()) return false;
             const auto &pin = *output.Address->template Data<OutputConfig>();
             const auto channel = Services::ETPUChannel(pin.Pin);
-            if (!Services::ETPUService->Acquire(channel, pin.Flags & 1)) return false;
+            unsigned capacity = 0;
+            if constexpr (Ignition)
+            {
+                const unsigned sequential = _config.Following(true);
+                const unsigned crank = _config.Following(false);
+                capacity = sequential > crank ? sequential : crank;
+                if (capacity > Service::MaxFollowing) return false;
+                _following = {static_cast<uint8_t>(sequential), static_cast<uint8_t>(crank)};
+            }
+            if (!Services::ETPUService->Acquire(channel, pin.Flags & 1, capacity)) return false;
             _channel = channel;
             return true;
         }
@@ -82,7 +102,9 @@ namespace EFIGenie
             const float cycle = degrees * ticksPerDegree;
             const float duration = width * rate;
             const float tolerance = deviation * rate;
-            float delta = _config.TDC - angle - position.Position;
+            float delta;
+            if constexpr (Ignition) delta = _config.Angles()[0] - angle - position.Position;
+            else delta = _config.TDC - angle - position.Position;
             if (!(cycle >= 1 && cycle < 0x40000000u && duration + tolerance < 0x40000000u) ||
                 !std::isfinite(delta)) return Cancel();
 
@@ -96,7 +118,39 @@ namespace EFIGenie
             auto &service = *Services::ETPUService;
             const auto capture = service.Captures(_channel);
 
-            if constexpr (!Ignition)
+            if constexpr (Ignition)
+            {
+                if (_config.Count > 1)
+                {
+                    const Tick current = Services::TimerService->GetTick();
+                    if (current - now >= period) return Cancel();
+                    IgnitionTiming timing{_config.Angles(), _config.Count, now, position.Position + angle,
+                        degrees, ticksPerDegree, period, pulse, minimum, maximum};
+                    timing.Normalize();
+                    Tick on;
+                    Tick off;
+                    if (capture.Active())
+                    {
+                        on = capture.On;
+                        off = timing.ActiveSpark(on);
+                    }
+                    else timing.Next(current, on, off);
+
+                    typename Service::Edges next[Service::MaxFollowing];
+                    const unsigned count = position.Sequential ? _following.Sequential : _following.Crank;
+                    Tick previous = off;
+                    for (unsigned i = 0; i < count; ++i)
+                    {
+                        timing.Next(previous + 1, next[i].On, next[i].Off);
+                        previous = next[i].Off;
+                    }
+                    if (!service.Schedule(_channel, capture.Sequence,
+                        {on, off, minimum, maximum, Mode::PreciseTimestamp}, next, count)) return Cancel();
+                    _tracking = true;
+                    return {capture.Active() ? next[0].On : on, off};
+                }
+            }
+            else
             {
                 // Renew a finite deadline at continuous duty. If the loop
                 // stops, the channel still closes without a CPU interrupt.
@@ -151,8 +205,14 @@ namespace EFIGenie
             }
 
             const auto mode = Ignition ? Mode::PreciseTimestamp : Mode::ConstantPulseWidth;
-            if (!service.Schedule(_channel, capture.Sequence, {start, off, minimum, maximum, mode}))
-                return Cancel();
+            const typename Service::Pulse request{start, off, minimum, maximum, mode};
+            if constexpr (Ignition)
+            {
+                const typename Service::Edges next{off + period - pulse, off + period};
+                if (!service.Schedule(_channel, capture.Sequence, request, &next, period > pulse ? 1 : 0))
+                    return Cancel();
+            }
+            else if (!service.Schedule(_channel, capture.Sequence, request)) return Cancel();
             _tracking = true;
             _sequential = position.Sequential;
             _sequence = capture.Sequence;

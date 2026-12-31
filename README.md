@@ -29,39 +29,68 @@ things to complete but i am at a state where i am testing the ecu. At this point
   * Operation Architecture
   * Easily add new sensors
 
+## Shared ignition outputs
+
+Operation 40006 takes one output child for each physical ignition pin.
+Its payload is a uint32 count, that many float TDC angles in strictly
+increasing order from 0° up to but excluding 720°, and the output child.
+The editor groups cylinders by pin and converts 720° to 0°. It rejects
+conflicting polarity, high-impedance settings or duplicate angles for the
+same coil. Rebuild tunes that used the old single-float payload.
+
+In sequential mode the scheduler uses all angles. With crank sync alone,
+angles 360° apart refer to the same spark. On a shared output a late
+start can shorten dwell within the configured deviation. If the requested
+spark cannot fit at minimum dwell, the scheduler advances to the next
+eligible angle. Set dwell and deviation for the actual coil and available
+interval. There is no separate calibrated discharge-time setting.
+
+The timer implementation requires a foreground update between sparks to
+schedule the next dwell. The eTPU implementation submits a finite queue
+with one current pulse plus one revolution of following sparks per coil,
+subject to the hardware compare range.
+
 ## Running a child at crank angles
 
 Call `Operation_EngineScheduleAngles` (ID `40013`) from the foreground loop with
-one `EnginePosition` input. It returns no values. The timer runs the same child
-once at each listed crank angle. The child must have no unbound inputs or
-outputs. Use a package to bind sensor readings to variables and keep the work
-short enough to run in the timer interrupt.
+three inputs in order. The operation returns no values.
 
-After the instruction header, write the following in order.
+1. `EnginePosition position` supplies the captured position and speed.
+2. `float angularOffset` shifts all targets in crank degrees. Positive values
+   move the sample later in the cycle and negative values move it earlier.
+3. `float delay` adds a nonnegative delay in seconds after each shifted angle.
 
-1. `float Delay` in seconds after each angle. The default is `0.0f`.
-2. `float AngularDeviation` in crank degrees. The default is `0.0f`.
-3. `uint32_t Count`, the number of angles.
-4. `Count` float crank angles in degrees, in any order.
-5. One complete child instruction, including its header.
+Use zero for either unused offset. Nonfinite offsets, negative delays, delays
+of 2³⁰ timer ticks or more, and loss of sync cancel pending samples.
 
-Both floats must be finite and nonnegative. The count must be nonzero.
-The first three fields make up the 12-byte `Operation_EngineScheduleAnglesConfig`.
+The instruction header is followed by an 8-byte fixed configuration, the
+angle array and one child instruction, in this order.
 
-For example, with angles `{0, 180, 360, 540}` and `Delay = 0.003f`, the child runs
-3 ms after each of the four angles in a 720° sequential cycle. In 360° crank-only
-mode the list folds to two calls per revolution at 0° and 180°, each with the
-same delay. Angles wrap modulo 720°. Duplicate entries modulo 720° are invalid.
+1. `float AngularDeviation` in crank degrees, finite and nonnegative.
+2. `uint32_t Count`, the nonzero number of angles.
+3. `Count` float crank angles in degrees, in any order.
+4. One complete child instruction, including its header.
 
-Each fresh position predicts a new deadline for each angle. With
-`AngularDeviation = 1.0f`, the scheduler keeps a pending deadline until the
+The timer runs the same child once per target. The child must have no unbound
+inputs or outputs. Use a package to bind sensor readings to variables and
+keep the work short enough to run in the timer interrupt.
+
+For example, angles `{0, 180, 360, 540}` with an offset of 10° and a delay of
+0.003 s run the child 3 ms after 10°, 190°, 370° and 550° in a 720° sequential
+cycle. In 360° crank-only mode this folds to two calls per revolution at 10°
+and 190°, each with the same delay. Angles wrap modulo 720°. Duplicate
+entries modulo 720° are invalid.
+
+Each fresh reading predicts a new crossing for each angle. With
+`AngularDeviation = 1.0f`, the scheduler keeps a pending crossing until the
 prediction shifts by more than one degree at the current engine speed.
-Small changes accumulate against the scheduled deadline. Zero allows any
-change of at least one timer tick. A delay already in progress stays fixed.
+Small changes accumulate against the scheduled crossing. Zero allows any
+change of at least one timer tick. A delay change applies to future crossings
+independently of angular tolerance. A delay already in progress stays fixed.
 
-The scheduler keeps one pending sample per angle, so choose a delay
-shorter than the interval between successive occurrences of the same angle and
-supply fresh positions before it recurs. Loss of sync cancels pending samples.
+The scheduler keeps one pending sample per angle, so choose a delay shorter
+than the interval between successive occurrences of the same angle and
+supply fresh positions before it recurs.
 
 ## Diagnostic data handlers
 
