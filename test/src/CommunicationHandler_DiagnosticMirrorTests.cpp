@@ -123,7 +123,7 @@ namespace
 		EXPECT_EQ(Read(did, { 0x22, 0xf1, 0x90, 0xf4, 0x0c }), (Bytes{ 0x7f, 0x22, 0x31 }));
 	}
 
-	TEST_F(CommunicationHandler_DiagnosticMirrorTests, ConfiguredReaderFollowsRebindAndRejectsInvalidReplacements)
+	TEST_F(CommunicationHandler_DiagnosticMirrorTests, ConfiguredReaderRejectsInvalidReplacements)
 	{
 		DIDResponder did(nullptr);
 		ASSERT_TRUE(did.RegisterDID(0xf190, word));
@@ -132,9 +132,7 @@ namespace
 		EXPECT_FALSE(did.RegisterDID(0xf190, pair));
 		EXPECT_FALSE(did.RegisterDID(0xf190, noOutput));
 		EXPECT_FALSE(did.RegisterDID(0xf190, {}));
-		const uint32_t replacement = 0x5678;
-		ASSERT_TRUE(interpreter.Override(word.Address, &replacement, sizeof(replacement)));
-		EXPECT_EQ(Read(did, {0x22, 0xf1, 0x90}), (Bytes{0x62, 0xf1, 0x90, 0x56, 0x78}));
+		EXPECT_EQ(Read(did, {0x22, 0xf1, 0x90}), (Bytes{0x62, 0xf1, 0x90, 0x12, 0x34}));
 	}
 
 	TEST_F(CommunicationHandler_DiagnosticMirrorTests, InvalidPayloadAndRegistrationAreRejected)

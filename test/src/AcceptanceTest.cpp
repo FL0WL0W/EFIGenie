@@ -12,12 +12,12 @@ namespace
         using OperationArchitecture::Instruction;
         uint32_t words[] = {
             0, 1, EFIGenie::ConfigHeader::IndexedFormat, 2, 10001, 10005,
-            Instruction{0, 4}.Word, Instruction{0, 4}.Word, Instruction{1, 12}.Word, 0, 0,
-            Instruction{0, 4}.Word, 0
+            Instruction{0, 8}.Word, 0, Instruction{0, 8}.Word, 0, Instruction{1, 12}.Word, 0, 0,
+            Instruction{0, 8}.Word, 0, 0
         };
         words[0] = sizeof(words) - 8;
-        *reinterpret_cast<uint8_t *>(&words[9]) = OperationArchitecture::BOOLEAN;
-        *reinterpret_cast<uint8_t *>(&words[10]) = 1;
+        *reinterpret_cast<uint8_t *>(&words[11]) = OperationArchitecture::BOOLEAN;
+        *reinterpret_cast<uint8_t *>(&words[12]) = 1;
         auto &crc = words[sizeof(words) / 4 - 1];
         crc = EmbeddedIOServices::CRC::CRC32(words, sizeof(words) - 4);
         size_t consumed = 0;

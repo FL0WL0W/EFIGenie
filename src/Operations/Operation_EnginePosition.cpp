@@ -36,12 +36,11 @@ namespace EFIGenie
 					ret.Synced = true;
 					ret.Position = crankPosition.Position;
 					ret.PositionDot = crankPosition.PositionDot;
-					float decision = camPosition.Position * 2 - crankPosition.Position;
-					if(decision > 180 || decision < -180)
-					{
-						//we are on the second half of the cam
+					// Choose the crank revolution nearest the cam on a 720-degree cycle.
+					// When the crank wraps first, a difference near 720 is near zero.
+					const float phase = camPosition.Position * 2.f - crankPosition.Position;
+					if(phase < -180.f || (phase > 180.f && phase < 540.f))
 						ret.Position += 360;
-					}
 					ret.Sequential = true;
 					ret.CalculatedTick = crankPosition.CalculatedTick;
 				}

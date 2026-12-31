@@ -15,10 +15,12 @@ namespace EFIGenie
         using DIDResponder = CommunicationHandler_UDSDIDResponder<&interpreter>;
 
         struct Byte { uint8_t Execute() { return 0x7f; } };
-        struct Word : OperationArchitecture::ConfiguredOperation<uint32_t>
+        struct Word
         {
+            const uint32_t &_config;
+
             static inline unsigned calls;
-            uint16_t Execute() const { ++calls; return Configuration(); }
+            uint16_t Execute() const { ++calls; return _config; }
         };
         struct Array
         {

@@ -29,6 +29,40 @@ things to complete but i am at a state where i am testing the ecu. At this point
   * Operation Architecture
   * Easily add new sensors
 
+## Running a child at crank angles
+
+Call `Operation_EngineScheduleAngles` (ID `40013`) from the foreground loop with
+one `EnginePosition` input. It returns no values. The timer runs the same child
+once at each listed crank angle. The child must have no unbound inputs or
+outputs. Use a package to bind sensor readings to variables and keep the work
+short enough to run in the timer interrupt.
+
+After the instruction header, write the following in order.
+
+1. `float Delay` in seconds after each angle. The default is `0.0f`.
+2. `float AngularDeviation` in crank degrees. The default is `0.0f`.
+3. `uint32_t Count`, the number of angles.
+4. `Count` float crank angles in degrees, in any order.
+5. One complete child instruction, including its header.
+
+Both floats must be finite and nonnegative. The count must be nonzero.
+The first three fields make up the 12-byte `Operation_EngineScheduleAnglesConfig`.
+
+For example, with angles `{0, 180, 360, 540}` and `Delay = 0.003f`, the child runs
+3 ms after each of the four angles in a 720° sequential cycle. In 360° crank-only
+mode the list folds to two calls per revolution at 0° and 180°, each with the
+same delay. Angles wrap modulo 720°. Duplicate entries modulo 720° are invalid.
+
+Each fresh position predicts a new deadline for each angle. With
+`AngularDeviation = 1.0f`, the scheduler keeps a pending deadline until the
+prediction shifts by more than one degree at the current engine speed.
+Small changes accumulate against the scheduled deadline. Zero allows any
+change of at least one timer tick. A delay already in progress stays fixed.
+
+The scheduler keeps one pending sample per angle, so choose a delay
+shorter than the interval between successive occurrences of the same angle and
+supply fresh positions before it recurs. Loss of sync cancels pending samples.
+
 ## Diagnostic data handlers
 
 `CommunicationHandler_OBD2PIDRequester` and `CommunicationHandler_OBD2PIDResponder`

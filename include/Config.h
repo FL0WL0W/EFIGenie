@@ -12,8 +12,8 @@ namespace EFIGenie
         uint32_t Format;
         uint32_t OperationCount;
 
-        // E, version 1, index bits, size bits. Reject tunes for another layout.
-        static constexpr uint32_t IndexedFormat = 0x45010000
+        // E, version 3, index bits, size bits. Reject tunes for another layout.
+        static constexpr uint32_t IndexedFormat = 0x45030000
             | (OperationArchitecture::Instruction::IndexBits << 8) | OperationArchitecture::Instruction::SizeBits;
 
         const uint32_t *OperationIds() const { return reinterpret_cast<const uint32_t *>(this + 1); }
@@ -73,11 +73,6 @@ namespace EFIGenie
         size_t StateBytes() const { return Interpreter->StateBytes(); }
         size_t StateCapacity() const { return Interpreter->StateCapacity(); }
         size_t InstanceCount() const { return Interpreter->InstanceCount(); }
-        bool Override(const OperationArchitecture::Instruction *key, const void *config, size_t bytes)
-        {
-            return Interpreter->Override(key, config, bytes);
-        }
-        bool Reset(const OperationArchitecture::Instruction *key) { return Interpreter->Reset(key); }
 
     protected:
         struct StartupOperation

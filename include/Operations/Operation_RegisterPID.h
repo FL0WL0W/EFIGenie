@@ -6,29 +6,37 @@
 
 namespace EFIGenie
 {
+    template<const OperationArchitecture::Interpreter *Owner>
     struct Operation_RegisterPIDConfig
     {
         uint32_t ResponderId;
         uint8_t PID;
         uint8_t Reserved[3];
 
-        OperationArchitecture::Root Source() const
+        OperationArchitecture::Operation<Owner> Source() const
         {
-            return {DiagnosticSignature, reinterpret_cast<const OperationArchitecture::Instruction *>(this + 1)};
+            return {OperationArchitecture::Data<OperationArchitecture::Instruction>(this)};
+        }
+
+        bool Validate(size_t size) const
+        {
+            const auto child = Source();
+            return child.Validate(DiagnosticSignature) && sizeof(*this) + child.Address->Size() == size;
         }
     };
 
-    template<OperationArchitecture::Interpreter *const &Interpreter,
+    template<OperationArchitecture::Interpreter *const &Owner,
              EmbeddedIOOperations::ServiceRegistry *const &Registry>
-    struct Operation_RegisterPID : OperationArchitecture::ConfiguredOperation<Operation_RegisterPIDConfig>
+    struct Operation_RegisterPID
     {
-        static constexpr auto ChildSignature = DiagnosticSignature;
+        const Operation_RegisterPIDConfig<Owner> &_config;
 
         bool Initialize() const
         {
-            const auto &config = Configuration();
-            auto *responder = Registry->TryGet<CommunicationHandler_OBD2PIDResponder<Interpreter>>(config.ResponderId);
-            return responder && responder->RegisterPID(config.PID, config.Source());
+            const auto source = _config.Source();
+            if (!source.Initialize()) return false;
+            auto *responder = Registry->TryGet<CommunicationHandler_OBD2PIDResponder<Owner>>(_config.ResponderId);
+            return responder && responder->RegisterPID(_config.PID, {DiagnosticSignature, source.Address});
         }
     };
 }

@@ -14,25 +14,33 @@ namespace EFIGenie
         End = 2
     };
 
+    template<const OperationArchitecture::Interpreter *Owner>
     struct Operation_EngineScheduleInjectionConfig
     {
         float TDC;
         Operation_EngineScheduleInjection_InjectAt InjectAt;
 
-        bool Valid() const { return InjectAt <= End; }
-
-        template<const OperationArchitecture::Interpreter *Owner>
         OperationArchitecture::Operation<Owner> Output() const
         {
-            return {reinterpret_cast<const OperationArchitecture::Instruction *>(this + 1)};
+            return {OperationArchitecture::Data<OperationArchitecture::Instruction>(this)};
+        }
+
+        bool Validate(size_t size) const
+        {
+            if (InjectAt > End) return false;
+            const auto child = Output();
+            return child.Validate({0, 1}) && sizeof(*this) + child.Address->Size() == size;
         }
     };
 
     template<EmbeddedIOServices::ITimerService *const &TimerService,
-             OperationArchitecture::Interpreter *const &Interpreter>
+             OperationArchitecture::Interpreter *const &Owner>
     class Operation_EngineScheduleInjection
-        : public OperationArchitecture::ConfiguredOperation<Operation_EngineScheduleInjectionConfig>
     {
+    public:
+        const Operation_EngineScheduleInjectionConfig<Owner> &_config;
+
+    private:
         using tick_t = EmbeddedIOServices::tick_t;
         using ITimerService = EmbeddedIOServices::ITimerService;
 
@@ -43,15 +51,14 @@ namespace EFIGenie
         volatile bool _open = false;
 
     public:
-        static constexpr OperationArchitecture::OperationSignature ChildSignature{0, 1};
+        explicit Operation_EngineScheduleInjection(const Operation_EngineScheduleInjectionConfig<Owner> &config) : _config(config) { }
 
-        explicit Operation_EngineScheduleInjection(const Config *config) :
-            ConfiguredOperation(config) { }
-
-        void Initialize()
+        bool Initialize()
         {
+            if (!_config.Output().Initialize()) return false;
             _openTask.CallBack = [this]() { this->Open(); };
             _closeTask.CallBack = [this]() { this->Close(); };
+            return true;
         }
 
         ~Operation_EngineScheduleInjection()
@@ -110,12 +117,11 @@ namespace EFIGenie
             }
 
             // Normal duty cycle operation
-            const auto &config = Configuration();
-            float delta = config.TDC - injectionPosition - enginePosition.Position;
+            float delta = _config.TDC - injectionPosition - enginePosition.Position;
             delta -= (static_cast<int16_t>(delta) / cycleDegrees) * cycleDegrees;
             if(delta < 0)
                 delta += cycleDegrees;
-            tick_t openAt = static_cast<tick_t>(ticksPerDegree * delta) + enginePosition.CalculatedTick - (ticksPerCycle << 1) - ((pulseTicks * config.InjectAt) / 2);
+            tick_t openAt = static_cast<tick_t>(ticksPerDegree * delta) + enginePosition.CalculatedTick - (ticksPerCycle << 1) - ((pulseTicks * _config.InjectAt) / 2);
 
             //check _lastOpenTick is within range and _openTask is not scheduled
             if( !_openTask.Scheduled &&
@@ -183,7 +189,7 @@ namespace EFIGenie
 
         void Open()
         {
-            Configuration().template Output<Interpreter>().Execute(true);
+            _config.Output().Execute(true);
             if(!_open)
                 _lastOpenTick = _openTask.ExecutedTick == 0? 1 : _openTask.ExecutedTick;
             _open = true;
@@ -191,7 +197,7 @@ namespace EFIGenie
 
         void Close()
         {
-            Configuration().template Output<Interpreter>().Execute(false);
+            _config.Output().Execute(false);
             _open = false;
         }
     };

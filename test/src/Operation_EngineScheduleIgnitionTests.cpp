@@ -26,7 +26,7 @@ namespace UnitTests
         static_assert(schedulerEntry.PayloadSize == 4);
         struct
         {
-            Scheduler::Config config;
+            Operation_EngineScheduleIgnitionConfig<&interpreter> config;
             Instruction output;
         } image{{0}, {0, 4}};
         struct Output { void Execute(bool) {} };

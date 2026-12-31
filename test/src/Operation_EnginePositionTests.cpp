@@ -7,6 +7,32 @@ using namespace ReluctorOperations;
 
 namespace UnitTests
 {
+    TEST(EnginePositionTests, CrankPrioritySelectsTheCorrectRevolutionAcrossCamWrap)
+    {
+        Operation_EnginePosition position(true);
+        alignas(4) ReluctorResult crank;
+        alignas(4) ReluctorResult cam;
+        crank.Synced = true;
+        cam.Synced = true;
+        crank.PositionDot = 30000.f;
+        cam.PositionDot = 15000.f;
+
+        const auto check = [&](float crankAngle, float camAngle, float expected) {
+            crank.Position = crankAngle;
+            cam.Position = camAngle;
+            const auto result = position.Execute(crank, cam);
+            EXPECT_TRUE(result.Synced);
+            EXPECT_TRUE(result.Sequential);
+            EXPECT_FLOAT_EQ(result.Position, expected);
+        };
+
+        check(349.2f, 354.598f, 709.2f);
+        check(0.f, 359.998f, 0.f); // crank wraps first
+        check(10.8f, 5.398f, 10.8f);
+        check(0.f, 179.998f, 360.f); // opposite revolution
+        check(359.996f, 0.f, 719.996f); // cam wraps first
+    }
+
     TEST(EnginePositionTests, PositionValuesKeepTheirFlagsAndFitInline)
     {
         struct Large { uint8_t bytes[32]; };

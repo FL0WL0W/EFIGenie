@@ -11,7 +11,7 @@ namespace EFIGenie
 		//PV=nRT => n = PV/RT
 		//R = 0.083144621 L bar/K mol
 
-		const float n = (manifoldAbsolutePresssure * Configuration().CylinderVolume * volumetricEfficieny) / (0.083144621f * (cylinderAirTemperature + 273.15f));
+		const float n = (manifoldAbsolutePresssure * _config.CylinderVolume * volumetricEfficieny) / (0.083144621f * (cylinderAirTemperature + 273.15f));
 
 		//the molecular weight of dry air is 28.9647 grams per mole.
 

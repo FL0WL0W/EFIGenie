@@ -1,42 +1,50 @@
 #pragma once
 
 #include "Operations/CancelTasks.h"
-#include "Operations/Operation.h"
-#include <new>
+#include "Operations/Binding.h"
 #include "ITimerService.h"
 
 namespace EFIGenie
 {
+    template<const OperationArchitecture::Interpreter *Owner>
+    struct Operation_EngineInjectorPrimeConfig
+    {
+        OperationArchitecture::Instruction OutputHeader;
+
+        OperationArchitecture::Operation<Owner> Output() const { return {&OutputHeader}; }
+
+        bool Validate(size_t size) const
+        {
+            return OutputHeader.Size() == size && Output().Validate({0, 1});
+        }
+    };
+
     template<EmbeddedIOServices::ITimerService *const &TimerService,
-             OperationArchitecture::Interpreter *const &Interpreter>
+             OperationArchitecture::Interpreter *const &Owner>
     class Operation_EngineInjectorPrime
     {
+    public:
+        const Operation_EngineInjectorPrimeConfig<Owner> &_config;
+
     protected:
-        OperationArchitecture::Operation<Interpreter> _output;
         EmbeddedIOServices::Task _closeTask{nullptr};
         volatile bool _open = false;
 
     public:
-        static constexpr OperationArchitecture::OperationSignature ChildSignature{0, 1};
+        explicit Operation_EngineInjectorPrime(const Operation_EngineInjectorPrimeConfig<Owner> &config) : _config(config) { }
 
-        static void *Create(OperationArchitecture::StateArena &arena, const void *data)
+        bool Initialize()
         {
-            return arena.Create<Operation_EngineInjectorPrime>(static_cast<const OperationArchitecture::Instruction *>(data));
-        }
-
-        explicit Operation_EngineInjectorPrime(const OperationArchitecture::Instruction *output) :
-            _output{output} { }
-
-        void Initialize()
-        {
-            _closeTask.CallBack = [this]() { _output.Execute(false); _open = false; };
+            if (!_config.Output().Initialize()) return false;
+            _closeTask.CallBack = [this]() { _config.Output().Execute(false); _open = false; };
+            return true;
         }
 
         ~Operation_EngineInjectorPrime()
         {
             if (!_closeTask.CallBack) return;
             CancelTasks(*TimerService, &_closeTask);
-            if (_open) _output.Execute(false);
+            if (_open) _config.Output().Execute(false);
         }
 
         Operation_EngineInjectorPrime(const Operation_EngineInjectorPrime &) = delete;
@@ -44,7 +52,7 @@ namespace EFIGenie
 
         void Execute(float time)
         {
-            _output.Execute(true);
+            _config.Output().Execute(true);
             _open = true;
             TimerService->ScheduleTask(&_closeTask, TimerService->GetTick() +
                 static_cast<EmbeddedIOServices::tick_t>(time * TimerService->GetTicksPerSecond()));

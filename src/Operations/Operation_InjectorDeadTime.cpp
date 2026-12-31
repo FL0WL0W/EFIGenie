@@ -10,8 +10,8 @@ namespace EFIGenie
 	{
 		float injectorFuelMass = fuelMass / squirtsPerCycle;
 
-		if(injectorFuelMass < Configuration().MinInjectorFuelMass)
-			injectorFuelMass = Configuration().MinInjectorFuelMass;
+		if(injectorFuelMass < _config.MinInjectorFuelMass)
+			injectorFuelMass = _config.MinInjectorFuelMass;
 
 		return injectorFuelMass / injectorFlowRate + injectorDeadTime;
 	}

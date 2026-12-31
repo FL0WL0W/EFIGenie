@@ -7,22 +7,31 @@
 
 namespace EFIGenie
 {
+    template<const OperationArchitecture::Interpreter *Owner>
     struct Operation_EngineScheduleIgnitionConfig
     {
         float TDC;
 
-        template<const OperationArchitecture::Interpreter *Owner>
         OperationArchitecture::Operation<Owner> Output() const
         {
-            return {reinterpret_cast<const OperationArchitecture::Instruction *>(this + 1)};
+            return {OperationArchitecture::Data<OperationArchitecture::Instruction>(this)};
+        }
+
+        bool Validate(size_t size) const
+        {
+            const auto child = Output();
+            return child.Validate({0, 1}) && sizeof(*this) + child.Address->Size() == size;
         }
     };
 
     template<EmbeddedIOServices::ITimerService *const &TimerService,
-             OperationArchitecture::Interpreter *const &Interpreter>
+             OperationArchitecture::Interpreter *const &Owner>
     class Operation_EngineScheduleIgnition
-        : public OperationArchitecture::ConfiguredOperation<Operation_EngineScheduleIgnitionConfig>
     {
+    public:
+        const Operation_EngineScheduleIgnitionConfig<Owner> &_config;
+
+    private:
         using tick_t = EmbeddedIOServices::tick_t;
         using ITimerService = EmbeddedIOServices::ITimerService;
 
@@ -34,15 +43,14 @@ namespace EFIGenie
         bool _previousSequential = false;
 
     public:
-        static constexpr OperationArchitecture::OperationSignature ChildSignature{0, 1};
+        explicit Operation_EngineScheduleIgnition(const Operation_EngineScheduleIgnitionConfig<Owner> &config) : _config(config) { }
 
-        explicit Operation_EngineScheduleIgnition(const Config *config) :
-            ConfiguredOperation(config) { }
-
-        void Initialize()
+        bool Initialize()
         {
+            if (!_config.Output().Initialize()) return false;
             _dwellTask.CallBack = [this]() { this->Dwell(); };
             _igniteTask.CallBack = [this]() { this->Ignite(); };
+            return true;
         }
 
         ~Operation_EngineScheduleIgnition()
@@ -97,7 +105,7 @@ namespace EFIGenie
             const tick_t ticksPerCycleHalf = ticksPerCycle / 2;
             const tick_t maxDwellDeviationTicks = static_cast<tick_t>(ignitionDwellMaxDeviation * ticksPerSecond);
 
-            float delta = Configuration().TDC - ignitionAdvance - enginePosition.Position;
+            float delta = _config.TDC - ignitionAdvance - enginePosition.Position;
             delta -= (static_cast<int16_t>(delta) / cycleDegrees) * cycleDegrees;
             if(delta < 0)
                 delta += cycleDegrees;
@@ -162,7 +170,7 @@ namespace EFIGenie
 
         void Dwell()
         {
-            Configuration().template Output<Interpreter>().Execute(true);
+            _config.Output().Execute(true);
             if(!_dwelling)
                 _lastDwellTick = _dwellTask.ExecutedTick == 0? 1 : _dwellTask.ExecutedTick;
             _dwelling = true;
@@ -170,7 +178,7 @@ namespace EFIGenie
 
         void Ignite()
         {
-            Configuration().template Output<Interpreter>().Execute(false);
+            _config.Output().Execute(false);
             _dwelling = false;
         }
     };

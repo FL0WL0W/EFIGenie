@@ -7,6 +7,7 @@
 #include "Operations/Operation_EngineInjectorPrime.h"
 #include "Operations/Operation_EnginePosition.h"
 #include "Operations/Operation_EngineParameters.h"
+#include "Operations/Operation_EngineScheduleAngles.h"
 #include "Operations/Operation_EngineScheduleIgnition.h"
 #include "Operations/Operation_EngineScheduleInjection.h"
 #include "Operations/Operation_ETPUSchedule.h"
@@ -57,7 +58,8 @@ namespace EFIGenie
                 Bind<Operation_RegisterPID, Services::Interpreter, Services::Registry>(40009),
                 Bind<Operation_RegisterDID, Services::Interpreter, Services::Registry>(40010),
                 Bind<Operation_CreateOBD2PIDResponder, Services::Interpreter, Services::Registry>(40011),
-                Bind<Operation_CreateUDSDIDResponder, Services::Interpreter, Services::Registry>(40012)
+                Bind<Operation_CreateUDSDIDResponder, Services::Interpreter, Services::Registry>(40012),
+                Bind<Operation_EngineScheduleAngles, Services::TimerService, Services::Interpreter>(40013)
             );
         }
 

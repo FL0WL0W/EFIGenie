@@ -15,14 +15,14 @@ namespace EFIGenie
     template<OperationArchitecture::Interpreter *const &Interpreter,
              EmbeddedIOOperations::ServiceRegistry *const &Registry>
     struct Operation_CreateUDSDIDResponder
-        : OperationArchitecture::ConfiguredOperation<Operation_CreateUDSDIDResponderConfig>
     {
+        const Operation_CreateUDSDIDResponderConfig &_config;
+
         bool Initialize() const
         {
-            const auto &config = Configuration();
-            auto *service = Registry->TryGet<EmbeddedIOServices::ICommunicationService>(config.CommunicationServiceId);
+            auto *service = Registry->TryGet<EmbeddedIOServices::ICommunicationService>(_config.CommunicationServiceId);
             return service && Registry->Create<CommunicationHandler_UDSDIDResponder<Interpreter>>(
-                config.ServiceId, service, &DiagnosticRequests<Interpreter>);
+                _config.ServiceId, service, &DiagnosticRequests<Interpreter>);
         }
     };
 }

@@ -9,9 +9,11 @@ namespace EFIGenie
         float CylinderVolume;
     };
 
-    class Operation_CylinderAirMass_SD : public OperationArchitecture::ConfiguredOperation<Operation_CylinderAirMass_SDConfig>
+    class Operation_CylinderAirMass_SD
     {
     public:
+        const Operation_CylinderAirMass_SDConfig &_config;
+
         float Execute(float cylinderAirTemperature, float manifoldAbsolutePressure, float VolumetricEfficiency);
     };
 }

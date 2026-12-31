@@ -15,14 +15,14 @@ namespace EFIGenie
     template<OperationArchitecture::Interpreter *const &Interpreter,
              EmbeddedIOOperations::ServiceRegistry *const &Registry>
     struct Operation_CreateOBD2PIDResponder
-        : OperationArchitecture::ConfiguredOperation<Operation_CreateOBD2PIDResponderConfig>
     {
+        const Operation_CreateOBD2PIDResponderConfig &_config;
+
         bool Initialize() const
         {
-            const auto &config = Configuration();
-            auto *service = Registry->TryGet<EmbeddedIOServices::ICommunicationService>(config.CommunicationServiceId);
+            auto *service = Registry->TryGet<EmbeddedIOServices::ICommunicationService>(_config.CommunicationServiceId);
             return service && Registry->Create<CommunicationHandler_OBD2PIDResponder<Interpreter>>(
-                config.ServiceId, service, &DiagnosticRequests<Interpreter>);
+                _config.ServiceId, service, &DiagnosticRequests<Interpreter>);
         }
     };
 }

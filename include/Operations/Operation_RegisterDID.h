@@ -6,29 +6,37 @@
 
 namespace EFIGenie
 {
+    template<const OperationArchitecture::Interpreter *Owner>
     struct Operation_RegisterDIDConfig
     {
         uint32_t ResponderId;
         uint16_t DID;
         uint8_t Reserved[2];
 
-        OperationArchitecture::Root Source() const
+        OperationArchitecture::Operation<Owner> Source() const
         {
-            return {DiagnosticSignature, reinterpret_cast<const OperationArchitecture::Instruction *>(this + 1)};
+            return {OperationArchitecture::Data<OperationArchitecture::Instruction>(this)};
+        }
+
+        bool Validate(size_t size) const
+        {
+            const auto child = Source();
+            return child.Validate(DiagnosticSignature) && sizeof(*this) + child.Address->Size() == size;
         }
     };
 
-    template<OperationArchitecture::Interpreter *const &Interpreter,
+    template<OperationArchitecture::Interpreter *const &Owner,
              EmbeddedIOOperations::ServiceRegistry *const &Registry>
-    struct Operation_RegisterDID : OperationArchitecture::ConfiguredOperation<Operation_RegisterDIDConfig>
+    struct Operation_RegisterDID
     {
-        static constexpr auto ChildSignature = DiagnosticSignature;
+        const Operation_RegisterDIDConfig<Owner> &_config;
 
         bool Initialize() const
         {
-            const auto &config = Configuration();
-            auto *responder = Registry->TryGet<CommunicationHandler_UDSDIDResponder<Interpreter>>(config.ResponderId);
-            return responder && responder->RegisterDID(config.DID, config.Source());
+            const auto source = _config.Source();
+            if (!source.Initialize()) return false;
+            auto *responder = Registry->TryGet<CommunicationHandler_UDSDIDResponder<Owner>>(_config.ResponderId);
+            return responder && responder->RegisterDID(_config.DID, {DiagnosticSignature, source.Address});
         }
     };
 }
