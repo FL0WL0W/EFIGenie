@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Operations/CancelTasks.h"
+#include "Operations/CompletedPulse.h"
 #include "Operations/Binding.h"
 #include "Operation_EnginePosition.h"
 #include <cmath>
@@ -138,6 +139,8 @@ namespace EFIGenie
         using tick_t = EmbeddedIOServices::tick_t;
         using ITimerService = EmbeddedIOServices::ITimerService;
 
+        CompletedPulse _completed;
+
     protected:
         EmbeddedIOServices::Task _dwellTask{nullptr};
         EmbeddedIOServices::Task _igniteTask{nullptr};
@@ -167,6 +170,13 @@ namespace EFIGenie
         Operation_EngineScheduleIgnition &operator=(const Operation_EngineScheduleIgnition &) = delete;
 
         std::tuple<tick_t, tick_t> Execute(EnginePosition enginePosition, bool enable,
+            float ignitionDwell, float ignitionAdvance, float ignitionDwellMaxDeviation)
+        {
+            Schedule(enginePosition, enable, ignitionDwell, ignitionAdvance, ignitionDwellMaxDeviation);
+            return _completed.Read();
+        }
+
+        std::tuple<tick_t, tick_t> Schedule(const EnginePosition &enginePosition, bool enable,
             float ignitionDwell, float ignitionAdvance, float ignitionDwellMaxDeviation)
         {
             const tick_t ticksPerSecond = TimerService->GetTicksPerSecond();
@@ -327,13 +337,17 @@ namespace EFIGenie
                 !ITimerService::TickLessThanTick(_dwellTask.ExecutedTick, _igniteTask.ScheduledTick))) return;
             _config.Output().Execute(true);
             if(!_dwelling)
+            {
+                _completed.Start(_dwellTask.ExecutedTick);
                 _lastDwellTick = _dwellTask.ExecutedTick == 0? 1 : _dwellTask.ExecutedTick;
+            }
             _dwelling = true;
         }
 
         void Ignite()
         {
             _config.Output().Execute(false);
+            if (_dwelling) _completed.Finish(_igniteTask.ExecutedTick);
             _dwelling = false;
         }
     };

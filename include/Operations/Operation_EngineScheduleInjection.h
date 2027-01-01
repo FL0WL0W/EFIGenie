@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Operations/CancelTasks.h"
+#include "Operations/CompletedPulse.h"
 #include "Operation_EnginePosition.h"
 #include "Operations/Binding.h"
 #include <tuple>
@@ -44,6 +45,8 @@ namespace EFIGenie
         using tick_t = EmbeddedIOServices::tick_t;
         using ITimerService = EmbeddedIOServices::ITimerService;
 
+        CompletedPulse _completed;
+
     protected:
         EmbeddedIOServices::Task _openTask{nullptr};
         EmbeddedIOServices::Task _closeTask{nullptr};
@@ -72,6 +75,13 @@ namespace EFIGenie
         Operation_EngineScheduleInjection &operator=(const Operation_EngineScheduleInjection &) = delete;
 
         std::tuple<tick_t, tick_t> Execute(EnginePosition enginePosition, bool enable,
+            float injectionPulseWidth, float injectionPosition)
+        {
+            Schedule(enginePosition, enable, injectionPulseWidth, injectionPosition);
+            return _completed.Read();
+        }
+
+        std::tuple<tick_t, tick_t> Schedule(const EnginePosition &enginePosition, bool enable,
             float injectionPulseWidth, float injectionPosition)
         {
             const tick_t ticksPerSecond = TimerService->GetTicksPerSecond();
@@ -191,13 +201,17 @@ namespace EFIGenie
         {
             _config.Output().Execute(true);
             if(!_open)
+            {
+                _completed.Start(_openTask.ExecutedTick);
                 _lastOpenTick = _openTask.ExecutedTick == 0? 1 : _openTask.ExecutedTick;
+            }
             _open = true;
         }
 
         void Close()
         {
             _config.Output().Execute(false);
+            if (_open) _completed.Finish(_closeTask.ExecutedTick);
             _open = false;
         }
     };

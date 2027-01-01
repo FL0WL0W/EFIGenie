@@ -30,12 +30,15 @@ namespace EFIGenie
         bool _sequential = false;
         uint32_t _sequence = 0;
         uint32_t _pending = 0;
+        uint32_t _completedOn = 0;
+        uint32_t _completedOff = 0;
         struct Depth
         {
             uint8_t Sequential;
             uint8_t Crank;
         };
         struct Empty {};
+        [[no_unique_address]] std::conditional_t<Ignition, Empty, uint32_t> _injectionStart{};
         [[no_unique_address]] std::conditional_t<Ignition, Depth, Empty> _following{};
 
     public:
@@ -83,15 +86,39 @@ namespace EFIGenie
         using Tick = EmbeddedIOServices::tick_t;
         using Result = std::tuple<Tick, Tick>;
 
-        Result Cancel()
+        void Cancel()
         {
             if (_tracking) Services::ETPUService->Cancel(_channel);
             _tracking = false;
-            return {};
         }
 
         Result Schedule(const EnginePosition &position, bool enable, float width,
                         float angle, float deviation)
+        {
+            const auto capture = Services::ETPUService->Captures(_channel);
+            const bool changed = capture.Sequence != _sequence;
+            // Cache expanded ticks only once. Re-expanding an old capture
+            // after TCR1 wraps would make it look like another pulse.
+            if ((capture.Sequence >> 1) != (_sequence >> 1))
+            {
+                if constexpr (Ignition) _completedOn = capture.CompletedOn;
+                else
+                {
+                    // A continuous injection can outlast the hardware counter.
+                    _completedOn = (_sequence & 1u) ? _injectionStart : capture.On;
+                }
+                _completedOff = capture.Off;
+            }
+            if constexpr (!Ignition)
+                if (changed && capture.Active()) _injectionStart = capture.On;
+            _sequence = capture.Sequence;
+            Update(position, enable, width, angle, deviation, capture, changed);
+            return {_completedOn, _completedOff};
+        }
+
+    private:
+        void Update(const EnginePosition &position, bool enable, float width, float angle, float deviation,
+                    const typename Service::Capture &capture, bool changed)
         {
             if (!enable || !position.Synced || !(position.PositionDot > 0) ||
                 !(width > 0) || !(deviation >= 0)) return Cancel();
@@ -116,7 +143,6 @@ namespace EFIGenie
             const Tick maximum = pulse + limit;
             const Tick now = position.CalculatedTick;
             auto &service = *Services::ETPUService;
-            const auto capture = service.Captures(_channel);
 
             if constexpr (Ignition)
             {
@@ -147,7 +173,7 @@ namespace EFIGenie
                     if (!service.Schedule(_channel, capture.Sequence,
                         {on, off, minimum, maximum, Mode::PreciseTimestamp}, next, count)) return Cancel();
                     _tracking = true;
-                    return {capture.Active() ? next[0].On : on, off};
+                    return;
                 }
             }
             else
@@ -162,8 +188,7 @@ namespace EFIGenie
                     _tracking = true;
                     _sequential = position.Sequential;
                     _pending = now;
-                    _sequence = capture.Sequence;
-                    return {now, 0};
+                    return;
                 }
             }
 
@@ -179,7 +204,7 @@ namespace EFIGenie
             if (capture.Active() || (_tracking && _sequential == position.Sequential))
             {
                 const Tick reference = capture.Active() ? capture.On :
-                    (capture.Sequence == _sequence ? _pending : capture.On + period);
+                    (changed ? capture.On + period : _pending);
                 const auto error = static_cast<int32_t>(start - reference);
                 if (error > static_cast<int32_t>(half))
                     start -= ((Tick(error) + half) / period) * period;
@@ -215,9 +240,7 @@ namespace EFIGenie
             else if (!service.Schedule(_channel, capture.Sequence, request)) return Cancel();
             _tracking = true;
             _sequential = position.Sequential;
-            _sequence = capture.Sequence;
             _pending = capture.Active() ? start + period : start;
-            return {_pending, off};
         }
     };
 

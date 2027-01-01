@@ -81,7 +81,7 @@ namespace UnitTests
 	{
 		_enginePosition.Synced = false;
 
-		auto result = _operation->Execute(_enginePosition, true, 0.01f, 0);
+		auto result = _operation->Schedule(_enginePosition, true, 0.01f, 0);
 
 		ASSERT_EQ(std::get<0>(result), 0);
 		ASSERT_EQ(std::get<1>(result), 0);
@@ -92,7 +92,7 @@ namespace UnitTests
 	{
 		SetupSyncedPosition(1000, 0, 3600, false);
 
-		auto result = _operation->Execute(_enginePosition, false, 0.01f, 0);
+		auto result = _operation->Schedule(_enginePosition, false, 0.01f, 0);
 
 		ASSERT_EQ(std::get<0>(result), 0);
 		ASSERT_EQ(std::get<1>(result), 0);
@@ -105,7 +105,7 @@ namespace UnitTests
 		EXPECT_CALL(_timerService, GetTick()).WillRepeatedly(Return(1000));
 		EXPECT_CALL(_timerService, ScheduleCallBack(_)).Times(AtLeast(1));
 
-		auto result = _operation->Execute(_enginePosition, true, 0.01f, 0); // 10ms pulse width
+		auto result = _operation->Schedule(_enginePosition, true, 0.01f, 0); // 10ms pulse width
 
 		tick_t openAt = std::get<0>(result);
 		tick_t closeAt = std::get<1>(result);
@@ -124,7 +124,7 @@ namespace UnitTests
 		SetupSyncedPosition(1000, 0, 3600, false); // ticksPerCycle = 500
 		EXPECT_CALL(_timerService, ScheduleCallBack(_)).Times(AtLeast(1));
 
-		auto result = _operation->Execute(_enginePosition, true, 0.1f, 0); // 100ms = 500 ticks >= ticksPerCycle
+		auto result = _operation->Schedule(_enginePosition, true, 0.1f, 0); // 100ms = 500 ticks >= ticksPerCycle
 
 		tick_t openAt = std::get<0>(result);
 		tick_t closeAt = std::get<1>(result);
@@ -144,14 +144,14 @@ namespace UnitTests
 		EXPECT_CALL(_timerService, ScheduleCallBack(_)).WillRepeatedly(Return());
 
 		// First schedule open
-		auto result1 = _operation->Execute(_enginePosition, true, 0.01f, 0);
+		auto result1 = _operation->Schedule(_enginePosition, true, 0.01f, 0);
 
 		// Simulate open task firing
 		EXPECT_CALL(_timerService, GetTick()).WillRepeatedly(Return(std::get<0>(result1)));
 		_timerService.ReturnCallBackPrivateFunction();
 
 		EXPECT_CALL(_timerService, GetTick()).WillRepeatedly(Return(std::get<0>(result1) + 1));
-		auto result2 = _operation->Execute(_enginePosition, true, 0.01f, 0);
+		auto result2 = _operation->Schedule(_enginePosition, true, 0.01f, 0);
 
 		// Simulate close task firing
 		EXPECT_CALL(_timerService, GetTick()).WillRepeatedly(Return(std::get<1>(result2)));
@@ -170,7 +170,7 @@ namespace UnitTests
 		EXPECT_CALL(_timerService, GetTick()).WillRepeatedly(Return(1000));
 		EXPECT_CALL(_timerService, ScheduleCallBack(_)).Times(AtLeast(1));
 
-		auto result1 = _operation->Execute(_enginePosition, true, 0.01f, 0);
+		auto result1 = _operation->Schedule(_enginePosition, true, 0.01f, 0);
 		tick_t openAt1 = std::get<0>(result1);
 
 		// Try with different injection position
@@ -178,7 +178,7 @@ namespace UnitTests
 		EXPECT_CALL(_timerService, GetTick()).WillRepeatedly(Return(1000));
 		EXPECT_CALL(_timerService, ScheduleCallBack(_)).Times(AtLeast(1));
 
-		auto result2 = _operation->Execute(_enginePosition, true, 0.01f, 90); // 90 degree offset
+		auto result2 = _operation->Schedule(_enginePosition, true, 0.01f, 90); // 90 degree offset
 		tick_t openAt2 = std::get<0>(result2);
 
 		ASSERT_NE(openAt1, openAt2);
@@ -192,7 +192,7 @@ namespace UnitTests
 		EXPECT_CALL(_timerService, ScheduleCallBack(_)).WillRepeatedly(Return());
 
 		// First schedule open
-		auto result = _operation->Execute(_enginePosition, true, 0.01f, 0);
+		auto result = _operation->Schedule(_enginePosition, true, 0.01f, 0);
 
 		// Simulate open task firing
 		EXPECT_CALL(_timerService, GetTick()).WillRepeatedly(Return(std::get<0>(result)));
@@ -202,7 +202,7 @@ namespace UnitTests
 		_enginePosition.Synced = false;
 
 		//schedule close
-		result = _operation->Execute(_enginePosition, true, 0.01f, 0);
+		result = _operation->Schedule(_enginePosition, true, 0.01f, 0);
 
 		ASSERT_EQ(std::get<0>(result), 0);
 		ASSERT_GT(std::get<1>(result), 0); // Close tick is non-zero
@@ -219,7 +219,7 @@ namespace UnitTests
 		EXPECT_CALL(_timerService, GetTick()).WillRepeatedly(Return(1000));
 		EXPECT_CALL(_timerService, ScheduleCallBack(_)).Times(AtLeast(1));
 
-		auto result = _operation->Execute(_enginePosition, true, 0.00009f, 0); // 0.09ms = 0.45 ticks
+		auto result = _operation->Schedule(_enginePosition, true, 0.00009f, 0); // 0.09ms = 0.45 ticks
 
 		tick_t openAt = std::get<0>(result);
 		tick_t closeAt = std::get<1>(result);
@@ -234,17 +234,37 @@ namespace UnitTests
 		EXPECT_CALL(_timerService, ScheduleCallBack(_)).Times(AtLeast(1));
 
 		image.config.TDC = 45;
-		const auto first = _operation->Execute(_enginePosition, true, 0.01f, 0);
+		const auto first = _operation->Schedule(_enginePosition, true, 0.01f, 0);
 		image.config.TDC = 90;
-		const auto second = _operation->Execute(_enginePosition, true, 0.01f, 0);
+		const auto second = _operation->Schedule(_enginePosition, true, 0.01f, 0);
 
 		EXPECT_EQ(std::get<0>(first) + 45, std::get<0>(second));
 		EXPECT_EQ(std::get<1>(first) + 45, std::get<1>(second));
 
 		// Moving the reference from the middle to the end advances the 50-tick pulse by 25 ticks.
 		image.config.InjectAt = End;
-		const auto end = _operation->Execute(_enginePosition, true, 0.01f, 0);
+		const auto end = _operation->Schedule(_enginePosition, true, 0.01f, 0);
 		EXPECT_EQ(std::get<0>(second) - 25, std::get<0>(end));
 		EXPECT_EQ(std::get<1>(second) - 25, std::get<1>(end));
 	}
+
+    TEST_F(Operation_EngineScheduleInjectionTests, ReportsExecutedEdgesOnlyAfterThePulseFinishes)
+    {
+        SetupSyncedPosition(1000, 90, 3600, false);
+        tick_t now = 1000;
+        EXPECT_CALL(_timerService, GetTick()).WillRepeatedly([&] { return now; });
+        EXPECT_CALL(_timerService, ScheduleCallBack(_)).WillRepeatedly(Return());
+        const auto run = [&](bool enable) { return _operation->Execute(_enginePosition, enable, 0.01f, 0); };
+        const auto none = std::make_tuple(0u, 0u);
+        EXPECT_EQ(run(true), none);
+        const auto [on, off] = _operation->Schedule(_enginePosition, true, 0.01f, 0);
+        now = on + 1;
+        _timerService.ReturnCallBackPrivateFunction();
+        EXPECT_EQ(run(false), none);
+        now = off + 2;
+        _timerService.ReturnCallBackPrivateFunction();
+        EXPECT_EQ(run(false), std::make_tuple(on + 1, off + 2));
+        EXPECT_EQ(run(false), std::make_tuple(on + 1, off + 2));
+        EXPECT_CALL(_timerService, GetTick()).WillRepeatedly(Return(now));
+    }
 }
