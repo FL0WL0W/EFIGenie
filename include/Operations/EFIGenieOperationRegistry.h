@@ -4,6 +4,7 @@
 #include "Operations/EmbeddedIOOperationRegistry.h"
 #include "Operations/ReluctorOperationRegistry.h"
 #include "Operations/Operation_CylinderAirMass_SD.h"
+#include "Operations/Operation_EngineCycleCounter.h"
 #include "Operations/Operation_EngineInjectorPrime.h"
 #include "Operations/Operation_EnginePosition.h"
 #include "Operations/Operation_EngineParameters.h"
@@ -59,7 +60,8 @@ namespace EFIGenie
                 Bind<Operation_RegisterDID, Services::Interpreter, Services::Registry>(40010),
                 Bind<Operation_CreateOBD2PIDResponder, Services::Interpreter, Services::Registry>(40011),
                 Bind<Operation_CreateUDSDIDResponder, Services::Interpreter, Services::Registry>(40012),
-                Bind<Operation_EngineScheduleAngles, Services::TimerService, Services::Interpreter>(40013)
+                Bind<Operation_EngineScheduleAngles, Services::TimerService, Services::Interpreter>(40013),
+                Bind<Operation_EngineCycleCounter>(40014)
             );
         }
 
