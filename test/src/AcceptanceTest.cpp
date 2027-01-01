@@ -1,5 +1,5 @@
 #include "gtest/gtest.h"
-#include "EngineMain.h"
+#include "EFIGenieProgram.h"
 
 namespace
 {
@@ -8,16 +8,15 @@ namespace
 
     TEST(EngineAcceptanceTest, StartsLoopsAndRejectsCorruptTune)
     {
-        EFIGenie::EngineMain<&variables, EmbeddedIOOperations::EmbeddedIOOperationServices<&interpreter>> runtime;
+        EFIGenie::EFIGenieProgram<&variables, EmbeddedIOOperations::EmbeddedIOOperationServices<&interpreter>> runtime;
         using OperationArchitecture::Instruction;
         uint32_t words[] = {
-            0, 1, EFIGenie::ConfigHeader::IndexedFormat, 2, 10001, 10005,
-            Instruction{0, 8}.Word, 0, Instruction{0, 8}.Word, 0, Instruction{1, 12}.Word, 0, 0,
-            Instruction{0, 8}.Word, 0, 0
+            0, 0, EFIGenie::ConfigHeader::ProgramFormat, 0, 1, 1, 10001, 0x27,
+            Instruction{0, 8}.Word, 0, Instruction{0, 8}.Word, 0, Instruction{0, 8}.Word, 0, 0
         };
-        words[0] = sizeof(words) - 8;
-        *reinterpret_cast<uint8_t *>(&words[11]) = OperationArchitecture::BOOLEAN;
-        *reinterpret_cast<uint8_t *>(&words[12]) = 1;
+        const auto processor = EFIGenie::ProcessorDefinition::Native();
+        std::memcpy(words, &processor, sizeof(processor));
+        words[3] = sizeof(words) - 20;
         auto &crc = words[sizeof(words) / 4 - 1];
         crc = EmbeddedIOServices::CRC::CRC32(words, sizeof(words) - 4);
         size_t consumed = 0;

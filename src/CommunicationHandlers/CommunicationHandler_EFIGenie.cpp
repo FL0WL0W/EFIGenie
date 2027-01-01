@@ -1,8 +1,10 @@
+#include "Config.h"
 #include "CommunicationHandlers/CommunicationHandler_EFIGenie.h"
 #include "CommunicationServiceShim.h"
 #include "ITimerService.h"
 #include <vector>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 
 using namespace EmbeddedIOServices;
@@ -17,7 +19,7 @@ namespace EFIGenie
 		communicationhandler_efigenie_write_t writeCallback, 
 		communicationhandler_quit_t quitCallback, 
 		communicationhandler_start_t startCallback,
-		const void *config) :
+		const void *config, size_t capacity, uint8_t target) :
 		_getVariableHandler(variableMap),
 		_timerService(timerService)
 	{
@@ -166,27 +168,30 @@ namespace EFIGenie
 			return static_cast<size_t>(0);
 		}, "s", 1, true, false);
 
-		//metadata read 64 bytes
-		RegisterReceiveCallBack([config](ICommunicationService *sendService, const void *data, size_t length)
-		{ 
-			if(length < sizeof(uint32_t))//make sure there are enough bytes to process a request
-				return static_cast<size_t>(0);
-			const uint8_t offset = *reinterpret_cast<const uint32_t *>(data); //grab offset from data
-
-			if(config == 0)
+		// Variable metadata is transferred in 64-byte pages.
+		RegisterReceiveCallBack([config, capacity, target](ICommunicationService *sendService, const void *data, size_t length)
+		{
+			if (length < sizeof(uint32_t)) return size_t{0};
+			if (!sendService->Ready()) return sizeof(uint32_t);
+			uint32_t page;
+			std::memcpy(&page, data, sizeof(page));
+			const auto *header = ConfigHeader::ReadLayout(config, capacity, target);
+			uint8_t buffer[64]{};
+			if (header && capacity - header->TotalBytes() >= 2 * sizeof(uint32_t))
 			{
-				const uint32_t length = 0;
-				if(sendService->Ready())
-					sendService->Send(reinterpret_cast<const uint8_t *>(&length), 4);
+				const auto *metadata = static_cast<const uint8_t *>(config) + header->TotalBytes();
+				uint32_t bytes;
+				std::memcpy(&bytes, metadata, sizeof(bytes));
+				if (bytes <= capacity - header->TotalBytes() - 2 * sizeof(uint32_t) &&
+					page <= (bytes + sizeof(uint32_t) - 1) / sizeof(buffer))
+				{
+					const size_t offset = page * sizeof(buffer);
+					const size_t remaining = bytes + sizeof(uint32_t) - offset;
+					std::memcpy(buffer, metadata + offset, remaining < sizeof(buffer) ? remaining : sizeof(buffer));
+				}
 			}
-			else
-			{
-				const void *metadata = reinterpret_cast<const uint8_t *>(config) + (*reinterpret_cast<const uint32_t *>(config) + 2 * sizeof(uint32_t));
-				if(sendService->Ready())
-					sendService->Send(reinterpret_cast<const uint8_t *>(metadata) + offset * 64, 64);
-			}
-
-			return static_cast<size_t>(sizeof(uint32_t));//return number of bytes handled
+			sendService->Send(buffer, sizeof(buffer));
+			return sizeof(uint32_t);
 		}, "m", 1);
 
 		//config location

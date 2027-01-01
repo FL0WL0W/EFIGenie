@@ -29,6 +29,23 @@ things to complete but i am at a state where i am testing the ecu. At this point
   * Operation Architecture
   * Easily add new sensors
 
+## Program format
+
+`EFIGenieProgram` runs the same firmware for engine and expander programs.
+Version 5 starts with an eight-byte processor definition. The reader checks
+its marker, target, byte order and per-type alignment before reading the
+format and length words. The CRC covers the processor definition too.
+A uint32 phase mask follows the operation ID table, before
+the first instruction. It is covered by Length and the configuration CRC.
+Each root uses two bits, starting with the least significant pair. Bit zero
+selects startup and bit one selects loop execution. Unused high pairs are
+zero. The engine template uses mask 0x27 for shared inputs, startup latch
+initialization and a gated loop. The latch and its condition are operations.
+
+The loader accepts version 5 only. Recompile saved GUI projects with the
+matching editor. Variable metadata after the executable CRC contains grouped
+declarations and aliases compressed with gzip.
+
 ## Shared ignition outputs
 
 Operation 40006 takes one output child for each physical ignition pin.
@@ -115,7 +132,7 @@ A request `22 F4 0C` executes the registered PID operation locally and returns
 precedence. Use `UnregisterOBD2PIDMirror(highByte)` to remove a mirror. Keep
 the loaded tune and mirrored responders alive through their registrations.
 
-In both `EngineMain` and `ExpanderMain`, a tune can use a platform communication
+An `EFIGenieProgram` tune can use a platform communication
 service or register an ISO-TP channel with instruction 20033. Create the PID
 responder (40011) or DID responder (40012) with its own ID and the communication
 service ID. Then register each reader with 40009 or 40010, specifying the

@@ -1,5 +1,5 @@
 #include "gtest/gtest.h"
-#include "ExpanderMain.h"
+#include "EFIGenieProgram.h"
 
 namespace
 {
@@ -8,44 +8,52 @@ namespace
 
     TEST(ExpanderAcceptanceTest, RejectsLegacyAndMalformedTunesEvenWithValidCrc)
     {
-        EFIGenie::ExpanderMain<&variables, EmbeddedIOOperations::EmbeddedIOOperationServices<&interpreter>> runtime;
-        auto reject = [&](auto &words) {
-            words[0] = sizeof(words) - 8;
+        EFIGenie::EFIGenieProgram<&variables, EmbeddedIOOperations::EmbeddedIOOperationServices<&interpreter>> runtime;
+        uint32_t words[] = {0, 0, EFIGenie::ConfigHeader::ProgramFormat, 0, 1, 1, 10001, 2,
+                            OperationArchitecture::Instruction{0, 8}.Word, 0, 0};
+        const auto processor = EFIGenie::ProcessorDefinition::Native(1);
+        std::memcpy(words, &processor, sizeof(processor));
+        words[3] = sizeof(words) - 20;
+        auto reject = [&] {
             words[std::size(words) - 1] = EmbeddedIOServices::CRC::CRC32(words, sizeof(words) - 4);
             size_t consumed = 1;
-            EXPECT_FALSE(runtime.Start(words, sizeof(words), consumed));
+            EXPECT_FALSE(runtime.Start(words, sizeof(words), consumed, 1));
             EXPECT_EQ(consumed, 0u);
             EXPECT_FALSE(runtime.Running());
         };
-        uint32_t legacy[] = {0, 1, 10001, 8, 0};
-        reject(legacy);
-        uint32_t words[] = {0, 1, EFIGenie::ConfigHeader::IndexedFormat, 1, 10001, 2, 0, 0};
-        words[2] = 0x45010c14; // Version 1 stored the child before the variable IDs.
-        reject(words);
-        words[2] = 0x45020c14; // Version 2 omitted the group count.
-        reject(words);
-        words[2] = 0x45030818; // Same version, 8 index bits and 24 size bits.
-        reject(words);
-        words[2] = EFIGenie::ConfigHeader::IndexedFormat;
+        auto *bytes = reinterpret_cast<uint8_t *>(words);
+        for (size_t i = 0; i < sizeof(processor); ++i)
+        {
+            bytes[i] ^= 8;
+            reject();
+            bytes[i] ^= 8;
+        }
+        words[2] = 0x45040c14;
+        reject();
+        words[2] = 0x45050818;
+        reject();
+        words[2] = EFIGenie::ConfigHeader::ProgramFormat;
         for (auto count : {0u, 2u, 4097u, UINT32_MAX})
         {
-            words[3] = count;
-            reject(words);
+            words[5] = count;
+            reject();
         }
-        words[3] = 1;
-        words[4] = UINT32_MAX;
-        reject(words);
-        words[4] = 10001;
-        words[5] = OperationArchitecture::Instruction{1, 8}.Word;
-        reject(words);
+        words[5] = 1;
+        words[6] = UINT32_MAX;
+        reject();
+        words[6] = 10001;
+        words[8] = OperationArchitecture::Instruction{1, 8}.Word;
+        reject();
     }
 
     TEST(ExpanderAcceptanceTest, StartsLoopsAndRejectsCorruptTune)
     {
-        EFIGenie::ExpanderMain<&variables, EmbeddedIOOperations::EmbeddedIOOperationServices<&interpreter>> runtime;
-        uint32_t words[] = {0, 1, EFIGenie::ConfigHeader::IndexedFormat, 1, 10001,
+        EFIGenie::EFIGenieProgram<&variables, EmbeddedIOOperations::EmbeddedIOOperationServices<&interpreter>> runtime;
+        uint32_t words[] = {0, 0, EFIGenie::ConfigHeader::ProgramFormat, 0, 1, 1, 10001, 2,
                             OperationArchitecture::Instruction{0, 8}.Word, 0, 0};
-        words[0] = sizeof(words) - 8;
+        const auto processor = EFIGenie::ProcessorDefinition::Native();
+        std::memcpy(words, &processor, sizeof(processor));
+        words[3] = sizeof(words) - 20;
         auto &crc = words[sizeof(words) / 4 - 1];
         crc = EmbeddedIOServices::CRC::CRC32(words, sizeof(words) - 4);
         size_t consumed = 0;

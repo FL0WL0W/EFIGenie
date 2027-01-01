@@ -61,7 +61,7 @@ namespace EFIGenie
 			communicationhandler_efigenie_write_t writeCallback, 
 			communicationhandler_quit_t quitCallback, 
 			communicationhandler_start_t startCallback,
-			const void *config);
+			const void *config, size_t capacity, uint8_t target = 0);
 		~CommunicationHandler_EFIGenie();
 		CommunicationHandler_EFIGenie(const CommunicationHandler_EFIGenie &) = delete;
 		CommunicationHandler_EFIGenie &operator=(const CommunicationHandler_EFIGenie &) = delete;
