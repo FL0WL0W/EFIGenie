@@ -78,15 +78,21 @@ three inputs in order. The operation returns no values.
 3. `float delay` adds a nonnegative delay in seconds after each shifted angle.
 
 Use zero for either unused offset. Nonfinite offsets, negative delays, delays
-of 2³⁰ timer ticks or more, and loss of sync cancel pending samples.
+of 2³⁰ timer ticks or more, and loss of sync cancel pending angle samples.
 
-The instruction header is followed by an 8-byte fixed configuration, the
-angle array and one child instruction, in this order.
+After the instruction header, encode these fields in order.
 
 1. `float AngularDeviation` in crank degrees, finite and nonnegative.
-2. `uint32_t Count`, the nonzero number of angles.
-3. `Count` float crank angles in degrees, in any order.
-4. One complete child instruction, including its header.
+2. `uint32_t CountAndFlags`, with a nonzero angle count in bits 0–30.
+3. Only when bit 31 is set, `float MaxInterval` in seconds.
+4. One float per crank angle in degrees, in any order.
+5. One complete child instruction, including its header.
+
+Omit `MaxInterval` or set it to zero for angle-only sampling. A positive
+interval must span at least one tick and fewer than 2³¹ ticks. It keeps the
+same timer task sampling through stops and sync loss. If the first position
+is unusable the task requests an immediate sample. Each sample restarts the
+interval. An angle sample due at the timeout runs only once.
 
 The timer runs the same child once per target. The child must have no unbound
 inputs or outputs. Use a package to bind sensor readings to variables and

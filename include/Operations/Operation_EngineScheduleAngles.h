@@ -7,14 +7,19 @@
 
 namespace EFIGenie
 {
-    // The fixed configuration is followed by Count float angles, then the child.
+    // Bit 31 adds a float interval before the angles. Without it, existing
+    // angle-only schedules keep their original configuration and behavior.
     template<const OperationArchitecture::Interpreter *Owner>
     struct Operation_EngineScheduleAnglesConfig
     {
         float AngularDeviation = 0.0f; // allowable error in crank degrees
-        uint32_t Count;
+        static constexpr uint32_t HasMaxInterval = 0x80000000u;
+        uint32_t CountAndFlags;
 
-        const float *Angles() const { return OperationArchitecture::Data<float>(this); }
+        uint32_t Count() const { return CountAndFlags & ~HasMaxInterval; }
+        size_t IntervalSize() const { return CountAndFlags & HasMaxInterval ? sizeof(float) : 0; }
+        float MaxInterval() const { return IntervalSize() ? *OperationArchitecture::Data<float>(this) : 0.f; }
+        const float *Angles() const { return OperationArchitecture::Data<float>(this, IntervalSize()); }
 
         float CycleAngle(size_t index) const
         {
@@ -26,20 +31,21 @@ namespace EFIGenie
 
         const OperationArchitecture::Instruction *ChildAddress() const
         {
-            return OperationArchitecture::Data<OperationArchitecture::Instruction>(this, Count * sizeof(float));
+            return OperationArchitecture::Data<OperationArchitecture::Instruction>(this, IntervalSize() + Count() * sizeof(float));
         }
 
         OperationArchitecture::Operation<Owner> Child() const { return {ChildAddress()}; }
 
         bool Validate(size_t size) const
         {
-            constexpr size_t minimum = sizeof(*this) + sizeof(OperationArchitecture::Instruction);
-            if (!Count || size < minimum || Count > (size - minimum) / sizeof(float) ||
+            const size_t minimum = sizeof(*this) + IntervalSize() + sizeof(OperationArchitecture::Instruction);
+            if (size < minimum || !Count() || Count() > (size - minimum) / sizeof(float) ||
+                !std::isfinite(MaxInterval()) || MaxInterval() < 0 ||
                 !std::isfinite(AngularDeviation) || AngularDeviation < 0) return false;
             const auto child = Child();
             if (!child.Validate({0, 0}) ||
-                sizeof(*this) + Count * sizeof(float) + child.Address->Size() != size) return false;
-            for (size_t i = 0; i < Count; ++i)
+                sizeof(*this) + IntervalSize() + Count() * sizeof(float) + child.Address->Size() != size) return false;
+            for (size_t i = 0; i < Count(); ++i)
             {
                 if (!std::isfinite(Angles()[i])) return false;
                 const float angle = CycleAngle(i);
@@ -128,6 +134,9 @@ namespace EFIGenie
         std::atomic<unsigned> _published{0};
         std::atomic<bool> _allPending{false};
         unsigned _applied = 0;
+        Tick _maxInterval = 0;
+        Tick _nextSample = 0;
+        bool _started = false;
         bool _tracking = false;
         bool _sequential = false;
         float _lastAngle = 0;
@@ -135,7 +144,7 @@ namespace EFIGenie
         bool CanKeepSchedule(const Reading &reading) const
         {
             if (!reading.Period || !_allPending.load(std::memory_order_acquire)) return false;
-            for (size_t i = 0; i < _config.Count; ++i)
+            for (size_t i = 0; i < _config.Count(); ++i)
             {
                 const auto &event = _events[i];
                 if (!reading.Position.Sequential && event.CrankIndex != i) continue;
@@ -161,7 +170,7 @@ namespace EFIGenie
             // Angles 360 degrees apart have separate deadlines but share
             // firing history so changing sync mode cannot replay a crossing.
             const Tick halfRevolution = period / (position.Sequential ? 4 : 2);
-            for (size_t i = 0; i < _config.Count; ++i)
+            for (size_t i = 0; i < _config.Count(); ++i)
             {
                 auto &event = _events[i];
                 if (!position.Sequential && event.CrankIndex != i)
@@ -216,14 +225,15 @@ namespace EFIGenie
                 _allPending.store(_tracking, std::memory_order_release);
                 _applied = published;
             }
-            if (!_tracking) return;
+            if (!_tracking && !_maxInterval) return;
 
             // Share one timer task across the whole list. A long list must
             // not fill the timer's bounded queue of schedule requests.
             const Tick now = TimerService->GetTick();
             Tick next = 0;
             bool found = false;
-            for (size_t i = 0; i < _config.Count; ++i)
+            bool sampled = false;
+            for (size_t i = 0; _tracking && i < _config.Count(); ++i)
             {
                 auto &event = _events[i];
                 if (!event.Pending) continue;
@@ -236,6 +246,7 @@ namespace EFIGenie
                     crank.Fired = true;
                     crank.LastCrossing = event.Crossing.load(std::memory_order_relaxed);
                     _config.Child().Execute();
+                    sampled = true;
                 }
                 else if (!found || Timer::TickLessThanTick(deadline, next))
                 {
@@ -243,19 +254,34 @@ namespace EFIGenie
                     found = true;
                 }
             }
+            // Real samples take precedence on a tie. A timeout never consumes
+            // an angle or changes the history used to prevent duplicate firings.
+            if (_maxInterval)
+            {
+                if (sampled || Timer::TickLessThanEqualToTick(_nextSample, now))
+                {
+                    if (!sampled) _config.Child().Execute();
+                    _nextSample = now + _maxInterval;
+                }
+                if (!found || Timer::TickLessThanTick(_nextSample, next)) next = _nextSample;
+                found = true;
+            }
             if (found) TimerService->ScheduleTask(&_task, next);
         }
 
     public:
         bool Validate() const
         {
-            return _events != nullptr;
+            if (!_events) return false;
+            if (!_config.MaxInterval()) return true;
+            const float ticks = _config.MaxInterval() * TimerService->GetTicksPerSecond();
+            return ticks >= 1 && ticks < 2147483648.f;
         }
 
         static void *Create(OperationArchitecture::StateArena &arena, const void *data)
         {
             const auto &config = *static_cast<const Operation_EngineScheduleAnglesConfig<Owner> *>(data);
-            auto *events = arena.Array<Event>(config.Count);
+            auto *events = arena.Array<Event>(config.Count());
             return arena.Create<Operation_EngineScheduleAngles>(config, events);
         }
 
@@ -265,7 +291,7 @@ namespace EFIGenie
         bool Initialize()
         {
             if (!_config.Child().Initialize()) return false;
-            for (size_t i = 0; i < _config.Count; ++i)
+            for (size_t i = 0; i < _config.Count(); ++i)
             {
                 auto &event = _events[i];
                 event.CrankIndex = i;
@@ -276,6 +302,7 @@ namespace EFIGenie
                     if (difference == 360.f) event.CrankIndex = j;
                 }
             }
+            _maxInterval = static_cast<Tick>(_config.MaxInterval() * TimerService->GetTicksPerSecond());
             _task.CallBack = [this] { Service(); };
             return true;
         }
@@ -298,7 +325,8 @@ namespace EFIGenie
             const auto current = _published.load(std::memory_order_relaxed);
             const auto &previous = _readings[current & 1];
             const auto &last = previous.Position;
-            if (last.Synced == position.Synced && (!position.Synced ||
+            const bool start = _maxInterval && !_started;
+            if (!start && last.Synced == position.Synced && (!position.Synced ||
                 (last.CalculatedTick == position.CalculatedTick && previous.Delay == delayOffset &&
                  last.Sequential == position.Sequential && last.Position == position.Position &&
                  last.PositionDot == position.PositionDot))) return;
@@ -307,6 +335,12 @@ namespace EFIGenie
             auto &reading = _readings[(current + 1) & 1];
             reading = {position, now, delayOffset};
             reading.Prepare(_config.AngularDeviation, rate);
+            if (start)
+            {
+                // Wait until first execution so the child and its sources are initialized.
+                _nextSample = reading.Period ? now + _maxInterval : now;
+                _started = true;
+            }
             if (position.Sequential == last.Sequential && previous.Delay == delayOffset &&
                 CanKeepSchedule(reading)) return;
 

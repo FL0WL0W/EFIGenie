@@ -66,6 +66,15 @@ namespace
             config{deviation, N}, angles(list) { }
     };
 
+    struct SamplingTune
+    {
+        Instruction scheduler{2, sizeof(SamplingTune)};
+        Operation_EngineScheduleAnglesConfig<&interpreter> config{0, 0x80000001u};
+        float maxInterval = 1.f;
+        float angle = 90.f;
+        Instruction child{0, sizeof(Instruction)};
+    };
+
     class EngineScheduleAngles : public testing::Test
     {
     protected:
@@ -87,8 +96,8 @@ namespace
             EXPECT_EQ(timer.Pending(), 0u);
         }
 
-        template<size_t N>
-        bool Load(const Tune<N> &tune)
+        template<class T>
+        bool Load(const T &tune)
         {
             return interpreter.Load(&tune, sizeof(tune), {ids, 3}, entries.data(), entries.size(), &root, 1);
         }
@@ -425,6 +434,71 @@ namespace
         EXPECT_EQ(samples, (std::vector<tick_t>{195}));
     }
 
+    TEST_F(EngineScheduleAngles, SamplesAtRestAndStopsOnClear)
+    {
+        const SamplingTune tune;
+        ASSERT_TRUE(Load(tune));
+        EXPECT_TRUE(samples.empty());
+        Position(10, 0, 0, false, false);
+        Position(5000, 0, 0, false, false);
+        timer.Advance(10009);
+        EXPECT_EQ(samples, (std::vector<tick_t>{10}));
+        timer.Advance(10010);
+        timer.Advance(20010);
+        interpreter.Clear();
+        timer.Advance(30010);
+        EXPECT_EQ(samples, (std::vector<tick_t>{10, 10010, 20010}));
+    }
+
+    TEST_F(EngineScheduleAngles, LastActualSampleSetsTimeoutAcrossSyncLossAndWrap)
+    {
+        const SamplingTune tune;
+        ASSERT_TRUE(Load(tune));
+        Position(UINT32_MAX - 100, 0);
+        timer.Advance(UINT32_MAX - 10);
+        Position(10, 0, 0, false, false);
+        timer.Advance(9988);
+        EXPECT_EQ(samples.size(), 1u);
+        timer.Advance(9989);
+        Position(10000, 0);
+        timer.Advance(10090);
+        timer.Advance(19989);
+        EXPECT_EQ(samples, (std::vector<tick_t>{UINT32_MAX - 10, 9989, 10090}));
+    }
+
+    TEST_F(EngineScheduleAngles, TimeoutPreservesDelayedAngleAndTiesSampleOnce)
+    {
+        SamplingTune tune;
+        tune.maxInterval = .01f;
+        delay = .011f;
+        ASSERT_TRUE(Load(tune));
+        Position(100, 0);
+        timer.Advance(200);
+        timer.Advance(300);
+        timer.Advance(400);
+        EXPECT_EQ(samples, (std::vector<tick_t>{200, 300, 400}));
+    }
+
+    TEST_F(EngineScheduleAngles, ValidatesOptionalIntervalAndZeroDisablesIt)
+    {
+        SamplingTune tune;
+        for (float invalid : {-1.f, .000001f, 300000.f, std::numeric_limits<float>::infinity(),
+                              std::numeric_limits<float>::quiet_NaN()})
+        {
+            tune.maxInterval = invalid;
+            EXPECT_FALSE(Load(tune));
+        }
+        tune.maxInterval = 0;
+        ASSERT_TRUE(Load(tune));
+        Position(100, 0, 0, false, false);
+        timer.Advance(20100);
+        EXPECT_TRUE(samples.empty());
+        Position(20200, 0);
+        timer.Advance(20290);
+        EXPECT_EQ(samples, (std::vector<tick_t>{20290}));
+        EXPECT_EQ(timer.Pending(), 0u);
+    }
+
     TEST_F(EngineScheduleAngles, RejectsInvalidTuneAndChildSignature)
     {
         Tune<1> tune{{90}};
@@ -432,15 +506,15 @@ namespace
         root.Signature = {0, 1};
         EXPECT_FALSE(Load(tune));
         root.Signature = {0, 3};
-        tune.config.Count = 0;
+        tune.config.CountAndFlags = 0;
         EXPECT_FALSE(Load(tune));
-        tune.config.Count = 2;
+        tune.config.CountAndFlags = 2;
         EXPECT_FALSE(Load(tune));
-        tune.config.Count = 0x40000001u;
+        tune.config.CountAndFlags = 0x40000001u;
         EXPECT_FALSE(Load(tune));
-        tune.config.Count = UINT32_MAX;
+        tune.config.CountAndFlags = UINT32_MAX;
         EXPECT_FALSE(Load(tune));
-        tune.config.Count = 1;
+        tune.config.CountAndFlags = 1;
         tune.config.AngularDeviation = -1;
         EXPECT_FALSE(Load(tune));
         tune.config.AngularDeviation = std::numeric_limits<float>::quiet_NaN();
